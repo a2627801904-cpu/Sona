@@ -93,6 +93,7 @@ class LoopbackCapture:
 
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
+        self._cb_queue: "queue.Queue[tuple[bytes, int] | None]" = queue.Queue(maxsize=64)
         self._pending = np.zeros(0, dtype=np.float32)
         self._resampler: _Resampler | None = None
         self._stream = None
@@ -162,6 +163,22 @@ class LoopbackCapture:
         channels = max(1, device["channels"])
         self._resampler = _Resampler(rate, self.target_rate)
         self._pending = np.zeros(0, dtype=np.float32)
+
+        def _on_audio(
+            in_data: bytes | None,
+            _frame_count: int,
+            _time_info: Any,
+            _status_flags: int,
+        ) -> tuple[None, int]:
+            if self._stop.is_set():
+                return (None, pyaudio.paComplete)
+            if in_data:
+                try:
+                    self._cb_queue.put_nowait((in_data, channels))
+                except queue.Full:
+                    self.dropped_frames += 1
+            return (None, pyaudio.paContinue)
+
         try:
             self._stream = self._audio.open(
                 format=pyaudio.paInt16,
@@ -170,7 +187,9 @@ class LoopbackCapture:
                 input=True,
                 input_device_index=device["index"],
                 frames_per_buffer=4096,
+                stream_callback=_on_audio,
             )
+            self._stream.start_stream()
         except Exception as exc:  # noqa: BLE001
             log.error("打开内录设备失败：%r", exc)
             self._close()
@@ -226,34 +245,54 @@ class LoopbackCapture:
 
     def _run(self) -> None:
         retry = float(self.config.audio.get("reconnect_interval_sec", 5))
-        while not self._stop.is_set():
-            try:
-                if self._stream is None and not self._open():
+        try:
+            while not self._stop.is_set():
+                try:
+                    if self._stream is None and not self._open():
+                        if self._stop.wait(retry):
+                            return
+                        continue
+                    assert self._stream is not None
+                    try:
+                        item = self._cb_queue.get(timeout=0.25)
+                    except queue.Empty:
+                        if not self._stream.is_active():
+                            raise OSError("WASAPI loopback stream inactive")
+                        continue
+                    if item is None:
+                        return
+                    raw, channels = item
+                    self._consume(raw, channels)
+                except Exception as exc:  # noqa: BLE001
+                    if self._stop.is_set():
+                        return
+                    log.warning("内录流中断，%s 秒后重连：%r", retry, exc)
+                    self._close()
                     if self._stop.wait(retry):
                         return
-                    continue
-                assert self._stream is not None
-                raw = self._stream.read(4096, exception_on_overflow=False)
-                channels = self._stream._channels  # noqa: SLF001 - pyaudio exposes no public accessor
-                self._consume(raw, channels)
-            except Exception as exc:  # noqa: BLE001
-                log.warning("内录流中断，%s 秒后重连：%r", retry, exc)
-                self._close()
-                if self._stop.wait(retry):
-                    return
+        finally:
+            self._close()
 
     def start(self) -> None:
         self._stop.clear()
+        while not self._cb_queue.empty():
+            try:
+                self._cb_queue.get_nowait()
+            except queue.Empty:
+                break
         self._thread = threading.Thread(target=self._run, name="loopback-capture", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
         self._stop.set()
-        # 先关流：阻塞中的 read() 立即抛错返回，采集线程无需等满 5s join
-        # （否则退出链被拖到 ~5.3s，超过 3s 验收线）
-        self._close()
+        try:
+            self._cb_queue.put_nowait(None)
+        except queue.Full:
+            pass
         if self._thread is not None:
-            self._thread.join(timeout=0.5)
+            self._thread.join(timeout=1.5)
+        if self._thread is None or not self._thread.is_alive():
+            self._close()
 
 
 class FileCapture:
