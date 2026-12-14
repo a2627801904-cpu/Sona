@@ -16,6 +16,7 @@ import os
 import subprocess
 import threading
 import time
+from collections import deque
 from enum import Enum
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -267,6 +268,18 @@ class ProcessManager:
         self.device_warning: str = ""
         self.device_used: str = config.asr["device"]
 
+        self._stopping = False
+        self._watchdog_task: asyncio.Task[Any] | None = None
+        self._switch_task: asyncio.Task[Any] | None = None
+        self.asr_restarts = 0
+        self.mt_restarts = 0
+        self._restart_window_sec = 600.0
+        self._max_auto_restarts = 2
+        self._restart_times: dict[str, deque[float]] = {
+            "asr": deque(),
+            "mt": deque(),
+        }
+
         atexit.register(self.force_kill_all)
 
     # ------------------------------------------------------------------ events
@@ -293,6 +306,8 @@ class ProcessManager:
             "mt_error": self.mt_error,
             "device_used": self.device_used,
             "device_warning": self.device_warning,
+            "asr_restarts": self.asr_restarts,
+            "mt_restarts": self.mt_restarts,
         }
 
     def require_asr_ready(self) -> None:
@@ -440,11 +455,21 @@ class ProcessManager:
         finally:
             await self._emit_status()
 
+    def is_same_model(self, mode: str) -> bool:
+        """True when ``mode`` uses the already-loaded, live ASR model."""
+        if self.asr_state != ASRState.READY or not self._asr.alive:
+            return False
+        return (
+            self.config.asr_mode(mode)["model"]
+            == self.config.asr_mode(self.asr_mode)["model"]
+        )
+
     def request_switch(self, mode: str) -> asyncio.Task:
         """Start a hot switch and return immediately.
 
-        The state flips to SWITCHING before returning, so a second request
-        arriving while the model loads is rejected instead of racing.
+        Same-model switches (e.g. Cohere en <-> ja_cohere <-> mixed) flip mode
+        in place without killing or reloading speech.cpp. Cross-model switches
+        transition to SWITCHING before returning so concurrent requests reject.
         """
         if mode not in self.config.asr["modes"]:
             raise KeyError(f"unknown asr mode: {mode}")
@@ -453,8 +478,16 @@ class ProcessManager:
         if mode == self.asr_mode and self.asr_state == ASRState.READY:
             raise ValueError("already running this mode")
 
-        self.asr_state = ASRState.SWITCHING
         self.asr_error = ""
+        if self.is_same_model(mode):
+            self.asr_mode = mode
+            task = asyncio.create_task(self._emit_status())
+            setattr(task, "_instant_switch", True)
+            self._switch_task = task
+            log.info("instant asr mode switch -> %s", mode)
+            return task
+
+        self.asr_state = ASRState.SWITCHING
         self._switch_task = asyncio.create_task(self._do_switch(mode))
         return self._switch_task
 
@@ -512,15 +545,110 @@ class ProcessManager:
         self.mt_ready = True
         self.mt_error = ""
 
+    # ------------------------------------------------------------------ watchdog
+
+    def _can_restart(self, kind: str) -> bool:
+        now = time.monotonic()
+        dq = self._restart_times[kind]
+        while dq and now - dq[0] > self._restart_window_sec:
+            dq.popleft()
+        return len(dq) < self._max_auto_restarts
+
+    async def _recover_asr(self) -> None:
+        if not self._can_restart("asr"):
+            return
+        dq = self._restart_times["asr"]
+        dq.append(time.monotonic())
+        backoff = 2.0 if len(dq) == 1 else 5.0
+        await asyncio.sleep(backoff)
+        if self._stopping:
+            return
+        async with self._switch_lock:
+            if self._stopping or self.asr_state != ASRState.ERROR:
+                return
+            log.warning("watchdog restarting ASR engine (mode=%s)", self.asr_mode)
+            try:
+                await self._stop_asr()
+                await self._start_asr(self.asr_mode)
+                self.asr_restarts += 1
+                self.asr_state = ASRState.READY
+                self.asr_error = ""
+            except Exception as exc:  # noqa: BLE001
+                self.asr_state = ASRState.ERROR
+                self.asr_error = str(exc)
+            finally:
+                await self._emit_status()
+
+    async def _recover_mt(self) -> None:
+        if not self._can_restart("mt"):
+            return
+        dq = self._restart_times["mt"]
+        dq.append(time.monotonic())
+        backoff = 2.0 if len(dq) == 1 else 5.0
+        await asyncio.sleep(backoff)
+        if self._stopping:
+            return
+        async with self._switch_lock:
+            if self._stopping or self.mt_ready:
+                return
+            log.warning("watchdog restarting MT engine")
+            try:
+                self._mt.kill()
+                await self.start_mt()
+                self.mt_restarts += 1
+            except Exception as exc:  # noqa: BLE001
+                self.mt_ready = False
+                self.mt_error = str(exc)
+            finally:
+                await self._emit_status()
+
+    async def _watchdog_loop(self) -> None:
+        """Zero-overhead process liveness patrol (poll() only, no GPU/HTTP probe)."""
+        while not self._stopping:
+            await asyncio.sleep(2.0)
+            if self._stopping:
+                return
+            if (
+                self.asr_state == ASRState.READY
+                and self.asr_state != ASRState.SWITCHING
+                and not self._asr.alive
+            ):
+                log.error("speech.cpp exited unexpectedly; flagging ERROR")
+                self.asr_state = ASRState.ERROR
+                self.asr_error = "ASR 引擎进程意外退出"
+                await self._emit_status()
+                await self._recover_asr()
+            if self.mt_ready and not self._mt.alive:
+                log.error("llama-server exited unexpectedly; flagging mt_ready=False")
+                self.mt_ready = False
+                self.mt_error = "翻译引擎进程意外退出"
+                await self._emit_status()
+                await self._recover_mt()
+
     # ------------------------------------------------------------------ lifecycle
 
     async def start(self) -> None:
+        self._stopping = False
         await self.start_mt()
         await self._emit_status()
         await self.start_asr()
+        if self._watchdog_task is None or self._watchdog_task.done():
+            self._watchdog_task = asyncio.create_task(
+                self._watchdog_loop(), name="engine-watchdog"
+            )
 
     async def stop(self) -> None:
         # Idempotent: force_quit / atexit may already have killed the engines.
+        self._stopping = True
+        for task in (self._watchdog_task, self._switch_task):
+            if task is not None and not task.done():
+                task.cancel()
+                try:
+                    await task
+                except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                    pass
+        self._watchdog_task = None
+        self._switch_task = None
         self._asr.kill()
         self._mt.kill()
         self._job.close()

@@ -700,12 +700,12 @@ class SubtitleOverlay(QWidget):
 
     def _streaming_toggled(self) -> None:
         enabled = self.streaming_check.isChecked()
-        pipeline = getattr(self.controller.ctx, "pipeline", None)
-        if pipeline is not None:
-            pipeline.streaming_enabled = enabled
-            pipeline._vad.on_partial = (
-                pipeline._on_segment_threadsafe if enabled else None
-            )
+        if hasattr(self.controller, "set_streaming"):
+            self.controller.set_streaming(enabled)
+        else:
+            pipeline = getattr(self.controller.ctx, "pipeline", None)
+            if pipeline is not None:
+                pipeline.set_streaming_enabled(enabled)
         self.state.set("streaming_enabled", enabled)
 
     def resizeEvent(self, event: Any) -> None:
@@ -905,6 +905,11 @@ class SubtitleOverlay(QWidget):
             self.vad_slider.blockSignals(True)
             self.vad_slider.setValue(int(round(pipeline["vad_threshold"] * 100)))
             self.vad_slider.blockSignals(False)
+
+        if "streaming_enabled" in pipeline:
+            self.streaming_check.blockSignals(True)
+            self.streaming_check.setChecked(bool(pipeline["streaming_enabled"]))
+            self.streaming_check.blockSignals(False)
 
         self.pause_button.setText("恢复监听" if self._paused else "暂停监听")
         self.click_button.setText("退出穿透" if self._click_through else "鼠标穿透")

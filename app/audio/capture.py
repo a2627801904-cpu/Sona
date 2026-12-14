@@ -284,6 +284,10 @@ class FileCapture:
 
     def _run(self) -> None:
         with wave.open(str(self.path), "rb") as wav:
+            if wav.getsampwidth() != 2:
+                raise ValueError(
+                    f"FileCapture 仅支持 16-bit PCM WAV（当前 {wav.getsampwidth() * 8}-bit）"
+                )
             channels = wav.getnchannels()
             rate = wav.getframerate()
             resampler = _Resampler(rate, self.target_rate)
@@ -307,3 +311,9 @@ class FileCapture:
                         self.out_queue.put(chunk)
                     time.sleep(take / self.target_rate)
                 pending = merged[take:]
+            if not self._stop.is_set() and pending.size > 0:
+                padded = np.pad(
+                    pending, (0, max(0, self.frame_samples - pending.size))
+                )
+                pcm = np.clip(padded[: self.frame_samples] * 32767.0, -32768, 32767).astype(np.int16)
+                self.out_queue.put(pcm)

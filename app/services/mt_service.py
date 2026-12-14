@@ -18,6 +18,7 @@ from typing import Any, AsyncIterator, Iterable
 import httpx
 
 from app.core.config import Config
+from app.core.glossary import CompiledPreset
 from app.core.process_manager import ProcessManager
 
 log = logging.getLogger("livesub.mt")
@@ -42,6 +43,7 @@ def is_chinese_target(target_lang: str) -> bool:
 class MTResult:
     text: str
     latency_ms: float
+    wait_ms: float = 0.0
 
 
 def _term_matches(src: str, lowered_text: str) -> bool:
@@ -85,11 +87,15 @@ def build_prompt(
     target_lang: str,
     glossary: Iterable[tuple[str, str]] | None = None,
     context: Iterable[tuple[str, str]] | None = None,
+    compiled_preset: CompiledPreset | None = None,
 ) -> str:
     """Official Hy-MT3 prompt: terminology + context + instruction, one user turn."""
     parts: list[str] = []
 
-    terms = filter_glossary(text, glossary, target_lang)
+    if compiled_preset is not None:
+        terms = compiled_preset.filter_terms(text, target_lang, MAX_GLOSSARY_TERMS)
+    else:
+        terms = filter_glossary(text, glossary, target_lang)
     if terms:
         lines = "\n".join(
             f"{src[:MAX_TERM_LEN]} 翻译成 {dst[:MAX_TERM_LEN]}" for src, dst in terms
@@ -285,18 +291,21 @@ class MTService:
         live: bool = False,
         max_tokens: int | None = None,
         record: bool = False,
+        compiled_preset: CompiledPreset | None = None,
     ) -> MTResult:
         self._require_ready()
         target = target_lang or self.config.mt["target_lang"]
         if not text.strip():
             return MTResult("", 0.0)
 
-        prompt = build_prompt(text, target, glossary, context)
+        prompt = build_prompt(text, target, glossary, context, compiled_preset=compiled_preset)
         tokens = max_tokens or (
             self.config.mt["max_tokens_live"] if live else self.config.mt["max_tokens_api"]
         )
 
+        wait_start = time.perf_counter()
         await self._gate.acquire(live)
+        wait_ms = (time.perf_counter() - wait_start) * 1000
         try:
             started = time.perf_counter()
             resp = await self._client.post(self.url, json=self._body(prompt, tokens, False))
@@ -310,7 +319,7 @@ class MTService:
         out = clean_output(resp.json()["choices"][0]["message"]["content"])
         if record and out:
             self.record_context(text, out)
-        return MTResult(out, latency)
+        return MTResult(out, latency, wait_ms=wait_ms)
 
     async def stream(
         self,
@@ -320,11 +329,12 @@ class MTService:
         context: Iterable[tuple[str, str]] | None = None,
         live: bool = False,
         max_tokens: int | None = None,
+        compiled_preset: CompiledPreset | None = None,
     ) -> AsyncIterator[bytes]:
         """Stream the raw SSE bytes produced by llama-server."""
         self._require_ready()
         target = target_lang or self.config.mt["target_lang"]
-        prompt = build_prompt(text, target, glossary, context)
+        prompt = build_prompt(text, target, glossary, context, compiled_preset=compiled_preset)
         tokens = max_tokens or self.config.mt["max_tokens_api"]
 
         await self._gate.acquire(live)

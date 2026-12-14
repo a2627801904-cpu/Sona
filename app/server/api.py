@@ -94,6 +94,12 @@ class AppContext:
 
     def begin_switch(self, mode: str) -> asyncio.Task:
         task = self.processes.request_switch(mode)
+        instant = bool(getattr(task, "_instant_switch", False))
+        if self.pipeline is not None:
+            self.pipeline.reset_stream_state(reset_vad=not instant)
+            if instant:
+                self.pipeline.sync_preset_with_mode()
+                self.pipeline.sync_streaming_interval()
         asyncio.create_task(self._after_switch(task))
         return task
 
@@ -129,8 +135,14 @@ class AppContext:
 
     async def clear_subtitles(self) -> dict[str, Any]:
         if self.pipeline is not None:
+            self.pipeline.reset_stream_state()
             self.pipeline.recent.clear()
         await self.emit({"type": "clear"})
+        return await self.broadcast_status()
+
+    async def set_streaming_enabled(self, value: bool) -> dict[str, Any]:
+        if self.pipeline is not None:
+            self.pipeline.set_streaming_enabled(value)
         return await self.broadcast_status()
 
     async def set_preset(self, name: str) -> dict[str, Any]:
@@ -194,6 +206,9 @@ def full_status(ctx: AppContext) -> dict[str, Any]:
     payload["auth_required"] = bool(ctx.auth_token)
     payload["presets"] = ctx.presets.list()
     payload["modes"] = list(ctx.config.asr["modes"].keys())
+    payload["mode_models"] = {
+        k: v["model"] for k, v in ctx.config.asr["modes"].items()
+    }
     payload["session_id"] = ctx.session_id
     return payload
 
@@ -388,6 +403,7 @@ class VadRequest(BaseModel):
 class ControlRequest(BaseModel):
     paused: bool | None = None
     clear: bool | None = None
+    streaming_enabled: bool | None = None
 
 
 class DeviceRequest(BaseModel):
@@ -703,7 +719,7 @@ def create_app(ctx: AppContext) -> FastAPI:
         body: ModeRequest, _: None = Depends(require_auth)
     ) -> Response:
         try:
-            ctx.begin_switch(body.mode)
+            task = ctx.begin_switch(body.mode)
         except SwitchInProgress as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except KeyError as exc:
@@ -711,9 +727,15 @@ def create_app(ctx: AppContext) -> FastAPI:
         except ValueError:
             return JSONResponse({"ok": True, "noop": True, **full_status(ctx)})
 
+        instant = bool(getattr(task, "_instant_switch", False))
+        if instant:
+            return JSONResponse(
+                status_code=200,
+                content={"ok": True, "switching": False, "instant": True, **full_status(ctx)},
+            )
         return JSONResponse(
             status_code=202,
-            content={"ok": True, "switching": True, **full_status(ctx)},
+            content={"ok": True, "switching": True, "instant": False, **full_status(ctx)},
         )
 
     @app.post("/api/control")
@@ -722,6 +744,8 @@ def create_app(ctx: AppContext) -> FastAPI:
             return await ctx.clear_subtitles()
         if body.paused is not None:
             return await ctx.set_paused(body.paused)
+        if body.streaming_enabled is not None:
+            return await ctx.set_streaming_enabled(body.streaming_enabled)
         return await ctx.broadcast_status()
 
     @app.post("/api/preset")

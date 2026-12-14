@@ -75,6 +75,12 @@ class UiController:
 
         self._submit("暂停/恢复监听", run)
 
+    def set_streaming(self, enabled: bool) -> None:
+        async def run() -> None:
+            await self.ctx.set_streaming_enabled(enabled)
+
+        self._submit("切换流式出字", run)
+
     def set_vad(self, value: float) -> None:
         async def run() -> None:
             await self.ctx.set_vad_threshold(value)

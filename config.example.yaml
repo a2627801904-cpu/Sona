@@ -26,7 +26,7 @@ asr:
       language: "ja"
       use_keywords: true                     # 注入 presets 的 asr_keywords
       transcript_mode: ""                    # Haas 不接受该参数，留空
-      preset: "jp_vtuber_game"
+      preset: "wuwa_jp"
     en:
       label: "英语 Cohere2"
       model: "cohere-transcribe-2.0:q4_k"
@@ -42,7 +42,7 @@ asr:
       language: "ja"
       use_keywords: false
       transcript_mode: "clean"
-      preset: "jp_vtuber_game"
+      preset: "wuwa_jp"
     mixed:
       label: "混说 Cohere2"
       model: "cohere-transcribe-2.0:q4_k"
@@ -50,14 +50,14 @@ asr:
       language: "auto"                       # 仅混说模式传 auto
       use_keywords: false
       transcript_mode: "clean"
-      preset: "default_gaming"
+      preset: "general_en"
 
 mt:
   exe: "vendor/llama.cpp/b13101/llama-server.exe"
   model: "D:/work/models/Hy-MT3-1.8B-Q8_0.gguf"
   host: "127.0.0.1"
   port: 8082
-  ctx: 2048               # --parallel 2 时拆成 2 个 1024 槽位
+  ctx: 4096               # --parallel 2 时拆成 2 个 2048 槽位（术语+上下文余量翻倍）
   parallel: 2
   ngl: 99
   startup_timeout_sec: 180
@@ -87,6 +87,13 @@ audio:
     bandpass_low_hz: 250
     bandpass_high_hz: 3500
   asr_queue_maxsize: 2         # 队列满则丢弃最旧片段
+
+streaming:
+  enabled: true                # 渐进流式出字（边说边出草稿，停顿定稿）
+  partial_interval_haas: 0.45  # 日语 Haas 草稿快照间隔（秒）
+  partial_interval_cohere: 0.80  # Cohere 英语/混说草稿快照间隔（秒）
+  draft_mt_interval: 0.45      # 草稿翻译最小间隔（秒）
+  draft_mt_min_growth: 2       # 草稿翻译最小文本增长（字符）
 
 ui:
   max_lines: 2              # 悬浮窗同时显示的最近字幕条数（1~3）

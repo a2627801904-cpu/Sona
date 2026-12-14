@@ -12,6 +12,7 @@ from typing import Any
 import yaml
 from dotenv import load_dotenv
 
+from app.core.glossary import CompiledPreset, compile_preset
 from app.core.paths import APP_ROOT, RESOURCE_ROOT, static_dir, vad_model_path
 
 PROJECT_ROOT = APP_ROOT
@@ -134,10 +135,12 @@ class PresetManager:
     def __init__(self, presets_dir: Path | None = None) -> None:
         self.dir = presets_dir or PROJECT_ROOT / "presets"
         self._cache: dict[str, Section] = {}
+        self._compiled: dict[str, CompiledPreset] = {}
         self.reload()
 
     def reload(self) -> None:
         self._cache.clear()
+        self._compiled.clear()
         for path in sorted(self.dir.glob("*.yaml")):
             with open(path, "r", encoding="utf-8") as f:
                 raw = yaml.safe_load(f) or {}
@@ -153,6 +156,15 @@ class PresetManager:
                 if isinstance(item, dict):
                     item.setdefault("aliases", [])
             self._cache[raw["name"]] = _to_section(raw)
+            self._compiled[raw["name"]] = compile_preset(raw)
+
+    def compiled(self, name: str) -> CompiledPreset:
+        if name not in self._compiled:
+            raise KeyError(f"unknown preset: {name}")
+        return self._compiled[name]
+
+    def lint(self, name: str) -> list[dict[str, str]]:
+        return [issue.to_dict() for issue in self.compiled(name).lint_issues]
 
     def names(self) -> list[str]:
         return list(self._cache)
@@ -165,6 +177,9 @@ class PresetManager:
                 "description": p.get("description", ""),
                 "keywords": len(p["asr_keywords"]),
                 "terms": len(p["glossary"]),
+                "lint_warnings": len(self._compiled[p["name"]].lint_issues)
+                if p["name"] in self._compiled
+                else 0,
             }
             for p in self._cache.values()
         ]

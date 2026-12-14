@@ -47,4 +47,7 @@ def vad_model_path(configured: str | None = None) -> Path:
     local = APP_ROOT / "models" / "silero_vad.onnx"
     if local.exists():
         return local
-    return Path(configured) if configured else bundled
+    raise FileNotFoundError(
+        "未找到 Silero VAD 模型文件 (silero_vad.onnx)。"
+        f"已检查路径: configured={configured!r}, bundled={bundled}, local={local}"
+    )

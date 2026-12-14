@@ -20,6 +20,8 @@ import numpy as np
 from app.audio.capture import FileCapture, LoopbackCapture
 from app.audio.vad import DualTrackVAD, Segment
 from app.core.config import Config, PresetManager
+from app.core.glossary import CompiledPreset
+from app.core.metrics import LatencySample, LatencyTracker
 from app.core.paths import vad_model_path
 from app.core.process_manager import ASRState, ProcessManager
 from app.services.asr_service import ASRService
@@ -95,6 +97,11 @@ class LivePipeline:
         self._published_rev: dict[int, int] = {}
         self._draft_mt_state: dict[int, dict[str, Any]] = {}
         self._final_texts: dict[int, str] = {}
+        self._epoch: int = 0
+        self._inflight_mt: set[asyncio.Task[Any]] = set()
+        self._metrics = LatencyTracker()
+        self._seg_enqueued_at: dict[int, float] = {}
+        self._final_timing: dict[int, dict[str, float]] = {}
         self._vad_exec = ThreadPoolExecutor(max_workers=1, thread_name_prefix="vad")
         self._bridge: threading.Thread | None = None
         self._tasks: list[asyncio.Task] = []
@@ -133,6 +140,36 @@ class LivePipeline:
         self.paused = value
         log.info("paused -> %s", value)
 
+    def set_streaming_enabled(self, enabled: bool) -> None:
+        self.streaming_enabled = bool(enabled)
+        self._vad.on_partial = self._on_segment_threadsafe if self.streaming_enabled else None
+        if not self.streaming_enabled:
+            self._latest_partial = None
+        log.info("streaming -> %s", self.streaming_enabled)
+
+    def reset_stream_state(self, reset_vad: bool = False) -> None:
+        """Advance epoch, cancel inflight MT tasks, and drop stale queued audio."""
+        self._epoch += 1
+        for task in list(self._inflight_mt):
+            if not task.done():
+                task.cancel()
+        for state in self._draft_mt_state.values():
+            task = state.get("task")
+            if task is not None and not task.done():
+                task.cancel()
+        self._inflight_mt.clear()
+        self._latest_partial = None
+        while True:
+            try:
+                self._asr_queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+        self._draft_mt_state.clear()
+        self._final_timing.clear()
+        self._seg_enqueued_at.clear()
+        if reset_vad:
+            self._vad.reset()
+
     async def set_audio_device(self, name: str) -> None:
         if not isinstance(self._capture, LoopbackCapture):
             raise RuntimeError("audio file mode does not support device switching")
@@ -144,6 +181,7 @@ class LivePipeline:
     def status(self) -> dict[str, Any]:
         return {
             "paused": self.paused,
+            "streaming_enabled": self.streaming_enabled,
             "preset": self.preset_name,
             "vad_threshold": self._vad.threshold,
             "vad_segments": self._vad.stats.segments,
@@ -153,6 +191,7 @@ class LivePipeline:
             "asr_dropped": self.dropped_segments,
             "utterances": self.utterance_id,
             "errors": self.errors,
+            "latency": self._metrics.summary(),
         }
 
     # ------------------------------------------------------------------ lifecycle
@@ -183,9 +222,11 @@ class LivePipeline:
         if self._capture is not None:
             self._capture.stop()
             self._capture = None
-        for task in self._tasks:
+        inflight = list(self._inflight_mt)
+        self.reset_stream_state()
+        for task in [*self._tasks, *inflight]:
             task.cancel()
-        for task in self._tasks:
+        for task in [*self._tasks, *inflight]:
             try:
                 await task
             except asyncio.CancelledError:
@@ -258,11 +299,13 @@ class LivePipeline:
 
         if self._asr_queue.full():
             try:
-                self._asr_queue.get_nowait()
+                dropped = self._asr_queue.get_nowait()
+                self._seg_enqueued_at.pop(dropped.id, None)
                 self.dropped_segments += 1
                 log.debug("asr queue full, dropped oldest segment")
             except asyncio.QueueEmpty:
                 pass
+        self._seg_enqueued_at[seg.id] = time.perf_counter()
         self._asr_queue.put_nowait(seg)
         if self._partial_event is not None:
             self._partial_event.set()
@@ -281,6 +324,21 @@ class LivePipeline:
         if not self.preset_name or not self.presets.exists(self.preset_name):
             return []
         return list(self.presets.get(self.preset_name)["glossary"])
+
+    def _compiled_preset(self) -> CompiledPreset | None:
+        if (
+            not self.preset_name
+            or not self.presets.exists(self.preset_name)
+            or not hasattr(self.presets, "compiled")
+        ):
+            return None
+        return self.presets.compiled(self.preset_name)
+
+    def _track_mt_task(self, coro: Awaitable[Any]) -> asyncio.Task[Any]:
+        task = asyncio.create_task(coro)
+        self._inflight_mt.add(task)
+        task.add_done_callback(self._inflight_mt.discard)
+        return task
 
     async def _next_segment(self) -> Segment | None:
         """final 队列永远优先；两者都空时等待任一到来。"""
@@ -312,23 +370,43 @@ class LivePipeline:
             if seg is None:
                 continue
             if self.paused:
+                self._seg_enqueued_at.pop(seg.id, None)
                 continue
             if seg.rev <= self._published_rev.get(seg.id, 0) and not seg.is_final:
                 continue  # 滞后草稿丢弃
+            epoch = self._epoch
+            enqueued_at = self._seg_enqueued_at.pop(seg.id, None) if seg.is_final else None
+            vad_queue_ms = ((time.perf_counter() - enqueued_at) * 1000) if enqueued_at is not None else 0.0
             try:
-                result = await self.asr.transcribe(
-                    seg.pcm, mode=self.processes.asr_mode, preset_name=self.preset_name
-                )
+                if hasattr(self.asr, "transcribe_segment"):
+                    result = await self.asr.transcribe_segment(
+                        seg.pcm,
+                        mode=self.processes.asr_mode,
+                        preset_name=self.preset_name,
+                        is_final=seg.is_final,
+                    )
+                else:
+                    result = await self.asr.transcribe(
+                        seg.pcm, mode=self.processes.asr_mode, preset_name=self.preset_name
+                    )
             except Exception as exc:  # noqa: BLE001
                 self.errors += 1
                 log.warning("asr failed: %r", exc)
                 continue
 
+            if epoch != self._epoch:
+                continue  # 切档或清屏前的旧推理结果直接丢弃
             if not result.text:
                 continue
             # ASR 后别名归一化：clean_text/repetition 之后、上屏与翻译之前，
             # 草稿与定稿同一路径，避免先显示错词再跳变（Cohere 无热词的补偿）。
-            result.text = apply_glossary_aliases(result.text, self._glossary_items())
+            alias_t0 = time.perf_counter()
+            compiled = self._compiled_preset()
+            if compiled is not None:
+                result.text = compiled.apply_aliases(result.text)
+            else:
+                result.text = apply_glossary_aliases(result.text, self._glossary_items())
+            alias_ms = (time.perf_counter() - alias_t0) * 1000
             if not result.text:
                 continue
             # ASR 返回期间可能已有更新的 rev 发布（防乱序）
@@ -340,13 +418,14 @@ class LivePipeline:
                     self._published_rev.pop(k, None)
                     self._draft_mt_state.pop(k, None)
                     self._final_texts.pop(k, None)
+                    self._final_timing.pop(k, None)
 
             if not seg.is_final:
                 await self.publish({
                     "type": "subtitle_partial", "id": seg.id, "rev": seg.rev,
                     "text": result.text, "lang": result.language,
                 })
-                self._maybe_draft_translate(seg.id, seg.rev, result.text)
+                self._maybe_draft_translate(seg.id, seg.rev, result.text, epoch=epoch)
                 continue
 
             entry = {
@@ -359,18 +438,29 @@ class LivePipeline:
             }
             self.recent.append(entry)
             self._final_texts[seg.id] = result.text
+            self._final_timing[seg.id] = {
+                "started_at": enqueued_at if enqueued_at is not None else time.perf_counter(),
+                "vad_queue_ms": vad_queue_ms,
+                "asr_wait_ms": float(getattr(result, "wait_ms", 0.0)),
+                "asr_ms": float(result.latency_ms),
+                "alias_ms": alias_ms,
+            }
             await self.publish({"type": "subtitle", **entry})
 
             if is_chinese_target(self.config.mt["target_lang"]) and looks_chinese(result.text):
+                self._final_timing.pop(seg.id, None)
                 continue
-            asyncio.create_task(self._translate(seg.id, result.text))
+            self._track_mt_task(self._translate(seg.id, result.text, epoch=epoch))
 
     # ------------------------------------------------------------------ draft MT
 
-    def _maybe_draft_translate(self, uid: int, rev: int, text: str) -> None:
+    def _maybe_draft_translate(
+        self, uid: int, rev: int, text: str, epoch: int | None = None
+    ) -> None:
         """Throttled single-slot draft translation; never records history."""
         if is_chinese_target(self.config.mt["target_lang"]) and looks_chinese(text):
             return
+        cur_epoch = self._epoch if epoch is None else epoch
         state = self._draft_mt_state.setdefault(uid, {"task": None, "last": 0.0, "src": "", "dst": ""})
         now = time.monotonic()
         if now - state["last"] < self._draft_mt_interval:
@@ -380,9 +470,12 @@ class LivePipeline:
         if state["task"] is not None and not state["task"].done():
             state["task"].cancel()  # 单槽覆盖：取消在飞的旧草稿翻译
         state["last"] = now
-        state["task"] = asyncio.create_task(self._draft_translate(uid, rev, text))
+        state["task"] = self._track_mt_task(self._draft_translate(uid, rev, text, epoch=cur_epoch))
 
-    async def _draft_translate(self, uid: int, rev: int, text: str) -> None:
+    async def _draft_translate(
+        self, uid: int, rev: int, text: str, epoch: int | None = None
+    ) -> None:
+        cur_epoch = self._epoch if epoch is None else epoch
         try:
             res = await self.mt.translate(
                 text,
@@ -391,11 +484,14 @@ class LivePipeline:
                 context=self.mt.snapshot_context(),
                 live=False,
                 record=False,  # 硬约束：草稿严禁写入历史上下文
+                compiled_preset=self._compiled_preset(),
             )
         except asyncio.CancelledError:
             return
         except Exception as exc:  # noqa: BLE001 - draft failures are non-fatal
             log.debug("draft mt failed: %s", exc)
+            return
+        if cur_epoch != self._epoch:
             return
         state = self._draft_mt_state.get(uid)
         if state is None:
@@ -410,13 +506,19 @@ class LivePipeline:
             "translation": res.text,
         })
 
-    async def _translate(self, uid: int, text: str) -> None:
+    async def _translate(
+        self, uid: int, text: str, epoch: int | None = None
+    ) -> None:
+        cur_epoch = self._epoch if epoch is None else epoch
         # 定稿原文与刚翻完的草稿原文一致 → 直接复用译文升级为定稿
         state = self._draft_mt_state.get(uid)
         reused: str | None = None
         if state and state["src"] == text and state["dst"]:
             reused = state["dst"]
+        mt_wait_ms = 0.0
         if reused is not None:
+            if cur_epoch != self._epoch:
+                return
             self.mt.record_context(text, reused)
             res_text, res_ms = reused, 0.0
         else:
@@ -430,22 +532,47 @@ class LivePipeline:
                     context=self.mt.snapshot_context(),
                     live=True,
                     record=True,
+                    compiled_preset=self._compiled_preset(),
                 )
+            except asyncio.CancelledError:
+                return
             except Exception as exc:  # noqa: BLE001
-                self.errors += 1
-                log.warning("mt failed: %r", exc)
+                if cur_epoch == self._epoch:
+                    self.errors += 1
+                    log.warning("mt failed: %r", exc)
+                self._final_timing.pop(uid, None)
+                return
+            if cur_epoch != self._epoch:
                 return
             res_text, res_ms = res.text, round(res.latency_ms, 1)
+            mt_wait_ms = float(getattr(res, "wait_ms", 0.0))
+
+        timing = self._final_timing.pop(uid, None)
+        payload: dict[str, Any] = {
+            "type": "translation",
+            "id": uid,
+            "translation": res_text,
+            "mt_ms": res_ms,
+        }
+        if timing is not None:
+            e2e_ms = max(0.0, (time.perf_counter() - timing["started_at"]) * 1000)
+            payload["e2e_ms"] = round(e2e_ms, 1)
+            self._metrics.record(
+                LatencySample(
+                    uid=uid,
+                    vad_queue_ms=timing["vad_queue_ms"],
+                    asr_wait_ms=timing["asr_wait_ms"],
+                    asr_ms=timing["asr_ms"],
+                    alias_ms=timing["alias_ms"],
+                    mt_wait_ms=mt_wait_ms,
+                    mt_ms=res_ms,
+                    e2e_ms=e2e_ms,
+                    ts=time.time(),
+                )
+            )
 
         for entry in self.recent:
             if entry["id"] == uid:
                 entry["translation"] = res_text
                 break
-        await self.publish(
-            {
-                "type": "translation",
-                "id": uid,
-                "translation": res_text,
-                "mt_ms": res_ms,
-            }
-        )
+        await self.publish(payload)
