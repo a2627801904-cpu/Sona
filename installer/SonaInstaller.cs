@@ -1557,11 +1557,23 @@ namespace SonaInstaller
         {
             UpdateLayout();
             double scale = 3.0;
-            double dpi = 96.0 * scale;
             int w = (int)Math.Ceiling(ActualWidth * scale);
             int h = (int)Math.Ceiling(ActualHeight * scale);
-            var rtb = new RenderTargetBitmap(w, h, dpi, dpi, PixelFormats.Pbgra32);
-            rtb.Render(this);
+            var dv = new DrawingVisual();
+            using (var dc = dv.RenderOpen())
+            {
+                dc.PushTransform(new ScaleTransform(scale, scale));
+                var rootVisual = Content as Visual;
+                var vb = new VisualBrush(rootVisual ?? (Visual)this)
+                {
+                    Stretch = Stretch.None,
+                    AlignmentX = AlignmentX.Left,
+                    AlignmentY = AlignmentY.Top
+                };
+                dc.DrawRectangle(vb, null, new Rect(0, 0, ActualWidth, ActualHeight));
+            }
+            var rtb = new RenderTargetBitmap(w, h, 96.0, 96.0, PixelFormats.Pbgra32);
+            rtb.Render(dv);
             var encoder = new PngBitmapEncoder();
             encoder.Frames.Add(BitmapFrame.Create(rtb));
             using (var fs = File.Create(path))
