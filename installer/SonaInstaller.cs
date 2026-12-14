@@ -1599,7 +1599,7 @@ namespace SonaInstaller
             {
                 "pyproject.toml", "config.example.yaml", ".env.example",
                 "install.bat", "install.ps1", "start.bat", "start_headless.bat",
-                "README.md"
+                "sona.exe", "README.md"
             };
             AppendLog("正在部署程序源码与脚本到: " + targetDir);
             foreach (string f in rootFiles)
@@ -1990,22 +1990,40 @@ namespace SonaInstaller
             if (_lastExitCode == 0 && _chkLaunchNow.Visibility == Visibility.Visible && _chkLaunchNow.IsChecked == true)
             {
                 string root = _dirBox.Text.Trim();
-                string pyw = System.IO.Path.Combine(root, ".venv", "Scripts", "pythonw.exe");
-                string py = System.IO.Path.Combine(root, ".venv", "Scripts", "python.exe");
-                string launcher = File.Exists(pyw) ? pyw : py;
-                if (File.Exists(launcher))
+                string sonaExe = System.IO.Path.Combine(root, "sona.exe");
+                if (File.Exists(sonaExe))
                 {
                     try
                     {
                         Process.Start(new ProcessStartInfo
                         {
-                            FileName = launcher,
-                            Arguments = "-m app.main",
+                            FileName = sonaExe,
                             WorkingDirectory = root,
-                            UseShellExecute = false
+                            UseShellExecute = true
                         });
                     }
                     catch { }
+                }
+                else
+                {
+                    string pyw = System.IO.Path.Combine(root, ".venv", "Scripts", "pythonw.exe");
+                    string py = System.IO.Path.Combine(root, ".venv", "Scripts", "python.exe");
+                    string launcher = File.Exists(pyw) ? pyw : py;
+                    if (File.Exists(launcher))
+                    {
+                        try
+                        {
+                            Process.Start(new ProcessStartInfo
+                            {
+                                FileName = launcher,
+                                Arguments = "-m app.main",
+                                WorkingDirectory = root,
+                                UseShellExecute = false,
+                                CreateNoWindow = true
+                            });
+                        }
+                        catch { }
+                    }
                 }
             }
             Close();

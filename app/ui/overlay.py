@@ -1368,9 +1368,10 @@ class SubtitleOverlay(QWidget):
         else:
             self.mode_combo.setToolTip("")
 
+        prev_ready = self._ready
         ready = asr_state == "ready" and bool(status.get("mt_ready"))
         self._ready = ready
-        if not ready:
+        if not ready or not prev_ready:
             self.wake()
 
         # Header & hover dock status readout

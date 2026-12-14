@@ -29,6 +29,8 @@ build/
 dist/
 *.spec
 install.exe
+sona.exe
+launch_silent.vbs
 
 # 本地密钥与实际配置（由 install.bat / start.bat 自动生成）
 .env

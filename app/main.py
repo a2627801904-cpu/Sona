@@ -392,13 +392,16 @@ def run_desktop(ctx: AppContext, args: argparse.Namespace) -> int:
 
 
 def announce(ctx: AppContext) -> None:
+    log_url = ctx.base_url + ("/?token=***" if ctx.auth_token else "")
+    log.info("gateway at %s", log_url)
+    # Only emit the raw pairing URL (with token) and ASCII QR when attached to a
+    # real terminal; redirected logs (e.g. logs/app.log) must never receive secrets.
+    isatty = getattr(sys.stdout, "isatty", None)
+    if not callable(isatty) or not isatty():
+        return
     url = ctx.base_url
     if ctx.auth_token:
         url += f"/?token={ctx.auth_token}"
-    # P1-4 hygiene: the console banner keeps the full pairing URL (the user
-    # needs it), but logs only ever see a redacted token.
-    log_url = ctx.base_url + ("/?token=***" if ctx.auth_token else "")
-    log.info("gateway at %s", log_url)
     print(f"声映 Sona 服务地址: {url}", flush=True)
     if ctx.lan_ip.startswith("127."):
         print("提示：未探测到局域网地址，连接副屏时请检查局域网或设置 LIVESUB_LAN_IP", flush=True)

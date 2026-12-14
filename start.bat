@@ -17,6 +17,16 @@ if not exist "config.yaml" (
     echo [声映 Sona] 已从 config.example.yaml 生成本地 config.yaml
 )
 
+if "%~1"=="" if exist "%~dp0sona.exe" (
+    start "" "%~dp0sona.exe"
+    exit /b 0
+)
+
+if "%~1"=="" if exist "%~dp0launch_silent.vbs" (
+    start "" wscript.exe //nologo "%~dp0launch_silent.vbs"
+    exit /b 0
+)
+
 if "%~1"=="" if exist "%PYW%" (
     start "" "%PYW%" -m app.main
     exit /b 0
