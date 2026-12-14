@@ -1,0 +1,112 @@
+name: general_jp
+label: "通用 JP"
+description: "日语游戏直播通用术语 → 中文；含 Haas 读音词表"
+default_target_lang: 中文
+
+# 仅 Haas-ja 模式注入。已删除高危词：凸=とつ（1假名读音撞日常「突っ」）、
+# 沼=ぬま（常见姓氏/地名）、環境/耐久/火力/回復/蘇生/雑魚/強敵/攻略/育成/厳選/
+# 排出/人権 等日常高频词——热词只保留直播圈专有或低频复合词。
+asr_keywords:
+  - "実況=じっきょう"
+  - "配信=はいしん"
+  - "初見=しょけん"
+  - "初見殺し=しょけんごろし"
+  - "周回=しゅうかい"
+  - "無課金=むかきん"
+  - "微課金=びかきん"
+  - "廃課金=はいかきん"
+  - "完凸=かんとつ"
+  - "無凸=むとつ"
+  - "天井=てんじょう"
+  - "確定枠=かくていわく"
+  - "神引き=かみびき"
+  - "爆死=ばくし"
+  - "すり抜け=すりぬけ"
+  - "凸待ち=とつまち"
+  - "耐久配信=たいきゅうはいしん"
+  - "環境トップ=かんきょうトップ"
+  - "全クリ=ぜんクリ"
+  - "リスナー"
+  - "ガチャ"
+
+glossary:
+  - source: 実況
+    target: 实况
+  - source: 配信
+    target: 直播
+  - source: 初見
+    target: 初见
+  - source: 初見殺し
+    target: 初见杀
+  - source: ガチャ
+    target: 抽卡
+  - source: 天井
+    target: 保底
+  - source: すり抜け
+    target: 歪了
+  - source: 確定枠
+    target: 必得位
+  - source: 神引き
+    target: 神抽
+  - source: 爆死
+    target: 抽卡暴死
+  - source: 凸
+    target: 命座
+  - source: 無凸
+    target: 零命
+  - source: 完凸
+    target: 满命
+  - source: 人権
+    target: 人权卡
+  - source: 環境トップ
+    target: 版本T0
+  - source: 無課金
+    target: 零氪
+  - source: 微課金
+    target: 微氪
+  - source: 廃課金
+    target: 重氪
+  - source: 周回
+    target: 刷本
+  - source: 厳選
+    target: 刷词条
+  - source: 育成
+    target: 养成
+  - source: 火力
+    target: 输出
+  - source: 耐久
+    target: 生存
+  - source: 回復
+    target: 治疗
+  - source: 蘇生
+    target: 复活
+  - source: 雑魚
+    target: 小怪
+  - source: ボス
+    target: 首领
+  - source: 強敵
+    target: 精英怪
+  - source: 攻略
+    target: 攻略
+  - source: クリア
+    target: 通关
+  - source: 全クリ
+    target: 全通关
+  - source: 詰み
+    target: 死局
+  - source: 沼
+    target: 卡关
+  - source: 耐久配信
+    target: 耐久直播
+  - source: リスナー
+    target: 观众
+  - source: 凸待ち
+    target: 连麦等待
+  - source: 推し
+    target: 本命
+  - source: 野良
+    target: 路人局
+  - source: 集会
+    target: 集会所
+  - source: ゲーム
+    target: 游戏

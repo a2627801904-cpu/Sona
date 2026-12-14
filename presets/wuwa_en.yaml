@@ -1,0 +1,200 @@
+name: wuwa_en
+label: 鸣潮 EN
+description: 鸣潮（Wuthering Waves）英语直播/视频术语 → 中文官方译名
+default_target_lang: 中文
+asr_keywords: []
+glossary:
+- source: Wuthering Waves
+  target: 鸣潮
+  aliases:
+  - Weathering Waves
+  - Wuthering waves
+  - Wathering Waves
+- source: Rover
+  target: 漂泊者
+- source: Resonator
+  target: 共鸣者
+  aliases:
+  - Resonators
+- source: Resonance
+  target: 共鸣
+- source: Forte
+  target: 共鸣回路
+- source: Resonance Liberation
+  target: 共鸣解放
+- source: Resonance Skill
+  target: 共鸣技能
+- source: Intro Skill
+  target: 变奏技能
+- source: Outro Skill
+  target: 延奏技能
+- source: Echo
+  target: 声骸
+- source: Sonata Effect
+  target: 合鸣效果
+- source: Tacet Discord
+  target: 残象
+  aliases:
+  - Tacet discords
+  - Tasset Discord
+- source: Tacet Field
+  target: 无音区
+- source: Tower of Adversity
+  target: 逆境深塔
+- source: Hollow
+  target: 悲鸣
+- source: Lament
+  target: 悲鸣
+- source: Threnodian
+  target: 鸣式
+- source: Sentinel
+  target: 岁主
+- source: Jué
+  target: 角
+- source: Huanglong
+  target: 瑝珑
+- source: Jinzhou
+  target: 今州
+- source: Rinascita
+  target: 黎那汐塔
+- source: Ragunna
+  target: 拉古那
+- source: Septimont
+  target: 七丘
+- source: Black Shores
+  target: 黑海岸
+- source: Union Level
+  target: 联觉等级
+- source: Data Bank
+  target: 数据坞
+- source: Astrite
+  target: 星声
+  aliases:
+  - Astrites
+  - Astroite
+- source: Waveplate
+  target: 结晶波片
+- source: Shell Credit
+  target: 贝币
+- source: Convene
+  target: 唤取
+- source: Radiant Tide
+  target: 浮金波纹
+- source: Forging Tide
+  target: 铸潮波纹
+- source: pity
+  target: 保底
+- source: Jinhsi
+  target: 今汐
+  aliases:
+  - Jinxi
+  - Jinshi
+  - Jinsee
+- source: Changli
+  target: 长离
+  aliases:
+  - Chang lee
+  - Changley
+- source: Yinlin
+  target: 吟霖
+- source: Jiyan
+  target: 忌炎
+- source: Calcharo
+  target: 卡卡罗
+  aliases:
+  - Kalkaro
+  - Calchero
+- source: Encore
+  target: 安可
+- source: Verina
+  target: 维里奈
+  aliases:
+  - Verrina
+- source: Jianxin
+  target: 鉴心
+- source: Lingyang
+  target: 凌阳
+- source: Sanhua
+  target: 散华
+- source: Baizhi
+  target: 白芷
+- source: Mortefi
+  target: 莫特斐
+- source: Yangyang
+  target: 秧秧
+- source: Chixia
+  target: 炽霞
+- source: Taoqi
+  target: 桃祈
+- source: Aalto
+  target: 秋水
+- source: Danjin
+  target: 丹瑾
+- source: Yuanwu
+  target: 渊武
+- source: Camellya
+  target: 椿
+  aliases:
+  - Camellia
+  - Camelia
+  - Kamelya
+- source: Shorekeeper
+  target: 守岸人
+  aliases:
+  - Shore keeper
+  - ShoreKeeper
+- source: Xiangli Yao
+  target: 相里要
+  aliases:
+  - Xiangli yao
+  - Shiangli Yao
+  - Xiang Lee Yao
+- source: Zhezhi
+  target: 折枝
+  aliases:
+  - Zhe zhi
+  - Jezhi
+- source: Carlotta
+  target: 珂莱塔
+  aliases:
+  - Charlotta
+  - Karlotta
+- source: Roccia
+  target: 洛可可
+  aliases:
+  - Rocchia
+  - Rokia
+- source: Phoebe
+  target: 菲比
+- source: Brant
+  target: 布兰特
+- source: Cantarella
+  target: 坎特蕾拉
+  aliases:
+  - Cantarella Fisalia
+  - Kantarella
+- source: Zani
+  target: 赞妮
+- source: Cartethyia
+  target: 卡提希娅
+  aliases:
+  - Cartesia
+  - Cartethia
+  - Kartethyia
+  - Carthethyia
+- source: Lupa
+  target: 露帕
+- source: Phrolova
+  target: 弗洛洛
+  aliases:
+  - Frolova
+- source: Augusta
+  target: 奥古斯塔
+- source: Iuno
+  target: 尤诺
+- source: Galbrena
+  target: 嘉贝莉娜
+  aliases:
+  - Galabrina
+- source: Qiuyuan
+  target: 仇远

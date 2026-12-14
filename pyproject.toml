@@ -1,0 +1,42 @@
+[project]
+name = "livesub-hub"
+version = "0.1.0"
+description = "100% local offline EN/JA speech recognition and translation hub for game streams"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "onnxruntime>=1.18",
+    "pyaudiowpatch>=0.2.12.6",
+    "soundfile>=0.12",
+    "httpx>=0.27",
+    "pyyaml>=6.0",
+    "python-dotenv>=1.0",
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.29",
+    "python-multipart>=0.0.9",
+    "qrcode[pil]>=7.4",
+    "PySide6>=6.6",
+]
+
+[project.scripts]
+livesub-hub = "app.main:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.setuptools]
+packages = [
+    "app",
+    "app.core",
+    "app.audio",
+    "app.services",
+    "app.server",
+    "app.ui",
+]

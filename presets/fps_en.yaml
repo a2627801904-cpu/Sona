@@ -1,0 +1,141 @@
+name: fps_en
+label: "FPS EN"
+description: "英语 FPS / 战术射击直播术语 → 中文"
+default_target_lang: 中文
+
+# Cohere 不支持 keywords[]，留空
+asr_keywords: []
+
+glossary:
+  - source: rotate
+    target: 转点
+  - source: rotation
+    target: 转点
+  - source: objective
+    target: 目标点
+  - source: plant
+    target: 下包
+  - source: defuse
+    target: 拆包
+  - source: spike
+    target: 爆能器
+  - source: bomb
+    target: 炸弹
+  - source: respawn
+    target: 复活
+  - source: clutch
+    target: 残局翻盘
+  - source: ace
+    target: 五杀
+  - source: loadout
+    target: 配装
+  - source: eco
+    target: 经济局
+  - source: full buy
+    target: 全枪局
+  - source: force buy
+    target: 强起局
+  - source: flank
+    target: 绕后
+  - source: lurk
+    target: 单摸
+  - source: push
+    target: 推进
+  - source: rush
+    target: 快攻
+  - source: hold
+    target: 架点
+  - source: camp
+    target: 蹲点
+  - source: peek
+    target: 探头
+  - source: jiggle peek
+    target: 晃身探
+  - source: wide peek
+    target: 大拉
+  - source: prefire
+    target: 预瞄开枪
+  - source: crossfire
+    target: 交叉火力
+  - source: trade
+    target: 补枪
+  - source: entry
+    target: 突破手
+  - source: entry frag
+    target: 首杀突破
+  - source: anchor
+    target: 守点位
+  - source: IGL
+    target: 指挥
+  - source: utility
+    target: 道具
+  - source: util
+    target: 道具
+  - source: smoke
+    target: 烟
+  - source: flash
+    target: 闪
+  - source: flashbang
+    target: 闪光弹
+  - source: molotov
+    target: 燃烧瓶
+  - source: molly
+    target: 火
+  - source: nade
+    target: 手雷
+  - source: grenade
+    target: 手雷
+  - source: wallbang
+    target: 穿墙
+  - source: spray
+    target: 压枪扫射
+  - source: tap
+    target: 点射
+  - source: burst
+    target: 短点射
+  - source: one tap
+    target: 一发秒
+  - source: headshot
+    target: 爆头
+  - source: flick
+    target: 甩枪
+  - source: tracking
+    target: 跟枪
+  - source: recoil
+    target: 后坐力
+  - source: hipfire
+    target: 腰射
+  - source: ADS
+    target: 开镜
+  - source: TTK
+    target: 击杀耗时
+  - source: nerf
+    target: 削弱
+  - source: buff
+    target: 加强
+  - source: smurf
+    target: 炸鱼小号
+  - source: aimbot
+    target: 自瞄挂
+  - source: wallhack
+    target: 透视挂
+  - source: lobby
+    target: 对局
+  - source: ranked
+    target: 排位
+  - source: scrims
+    target: 训练赛
+  - source: third party
+    target: 劝架
+  - source: zone
+    target: 安全区
+  - source: ring
+    target: 圈
+  - source: knock
+    target: 击倒
+  - source: thirst
+    target: 补掉倒地
+  - source: revive
+    target: 拉人
+  - source: rez
+    target: 复活队友

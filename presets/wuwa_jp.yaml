@@ -1,0 +1,190 @@
+name: wuwa_jp
+label: "鸣潮 JP"
+description: "鸣潮（鳴潮/めいちょう）日语直播术语 → 中文官方译名；含 Haas 读音词表（读音据日服官方/GameWith/萌百译名表核对）"
+default_target_lang: 中文
+
+# 仅 Haas-ja 模式注入：写法=读音（多读音逗号分隔）。
+# 写法与日服官方一致（吟霖/残像/瑝瓏/集音等），确保识别输出能命中下方 glossary.source。
+# 已删除高危短词：凸=とつ（とつ 与日常「突っ」等高频撞车）；单字词 角 不做热词。
+asr_keywords:
+  - "鳴潮=めいちょう"
+  - "漂泊者=ひょうはくしゃ"
+  - "共鳴者=きょうめいしゃ"
+  - "音骸=おんがい,エコー"
+  - "残像=ざんぞう"
+  - "今汐=こんし"
+  - "長離=ちょうり"
+  - "吟霖=いんりん"
+  - "忌炎=きえん"
+  - "ツバキ"
+  - "ショアキーパー"
+  - "瑝瓏=こうりゅう"
+  - "今州=こんしゅう"
+  - "集音=しゅうおん"
+  - "星声=せいせい"
+  - "黒海岸=ブラックショア"
+  - "実況=じっきょう"
+  - "配信=はいしん"
+  - "ガチャ"
+  - "カルテジア"
+  - "鑑心=かんしん"
+  - "凌陽=りんよう"
+  - "淵武=えんぶ"
+  - "熾霞=しか"
+  - "桃祈=たおき"
+  - "散華=さんか"
+  - "白芷=びゃくし"
+  - "秧秧=やんやん"
+  - "丹瑾=たんきん"
+
+glossary:
+  - source: 実況
+    target: 实况
+  - source: 配信
+    target: 直播
+  - source: 鳴潮
+    target: 鸣潮
+  - source: 漂泊者
+    target: 漂泊者
+  - source: 共鳴者
+    target: 共鸣者
+  - source: 共鳴解放
+    target: 共鸣解放
+  - source: 共鳴スキル
+    target: 共鸣技能
+  - source: 共鳴回路
+    target: 共鸣回路
+  - source: 変奏スキル
+    target: 变奏技能
+  - source: 終奏スキル
+    target: 延奏技能
+  - source: 延奏スキル
+    target: 延奏技能
+  - source: 音骸
+    target: 声骸
+  - source: エコー
+    target: 声骸
+  - source: 残像
+    target: 残象
+  - source: 残象
+    target: 残象
+  - source: 無音区
+    target: 无音区
+  - source: 逆境の塔
+    target: 逆境深塔
+  - source: 悲鳴
+    target: 悲鸣
+  - source: 鳴式
+    target: 鸣式
+  - source: 歳主
+    target: 岁主
+  - source: 瑝瓏
+    target: 瑝珑
+  - source: 瑝珑
+    target: 瑝珑
+  - source: 今州
+    target: 今州
+  - source: 黒海岸
+    target: 黑海岸
+  - source: ユニオンレベル
+    target: 联觉等级
+  - source: データバンク
+    target: 数据坞
+  - source: 星声
+    target: 星声
+  - source: 結晶波片
+    target: 结晶波片
+  - source: 貝貨
+    target: 贝币
+  - source: 集音
+    target: 唤取
+  - source: 喚取
+    target: 唤取
+  - source: 天井
+    target: 保底
+  - source: ガチャ
+    target: 抽卡
+  - source: 今汐
+    target: 今汐
+  - source: 長離
+    target: 长离
+  - source: 吟霖
+    target: 吟霖
+  - source: 忌炎
+    target: 忌炎
+  - source: カカロ
+    target: 卡卡罗
+  - source: アンコ
+    target: 安可
+  - source: ヴェリーナ
+    target: 维里奈
+  - source: 鑑心
+    target: 鉴心
+  - source: 凌陽
+    target: 凌阳
+  - source: 散華
+    target: 散华
+  - source: 白芷
+    target: 白芷
+  - source: モルトフィー
+    target: 莫特斐
+  - source: 秧秧
+    target: 秧秧
+  - source: 熾霞
+    target: 炽霞
+  - source: 桃祈
+    target: 桃祈
+  - source: アールト
+    target: 秋水
+  - source: 秋水
+    target: 秋水
+  - source: 丹瑾
+    target: 丹瑾
+  - source: 淵武
+    target: 渊武
+  - source: ツバキ
+    target: 椿
+  - source: 椿
+    target: 椿
+  - source: ショアキーパー
+    target: 守岸人
+  - source: 守岸人
+    target: 守岸人
+  - source: 相里要
+    target: 相里要
+  - source: オリエ
+    target: 折枝
+  - source: 折枝
+    target: 折枝
+  - source: カルロッタ
+    target: 珂莱塔
+  - source: ロココ
+    target: 洛可可
+  - source: フィービー
+    target: 菲比
+  - source: ブラント
+    target: 布兰特
+  - source: カンタレラ
+    target: 坎特蕾拉
+  - source: ザンニー
+    target: 赞妮
+  - source: カルテジア
+    target: 卡提希娅
+  - source: ルパ
+    target: 露帕
+  - source: フローヴァ
+    target: 弗洛洛
+  - source: オーガスタ
+    target: 奥古斯塔
+  - source: ユーノ
+    target: 尤诺
+  - source: ガルブレーナ
+    target: 嘉贝莉娜
+  - source: 仇遠
+    target: 仇远
+  - source: 凸
+    target: 命座
+  - source: 無凸
+    target: 零命
+  - source: 完凸
+    target: 满命

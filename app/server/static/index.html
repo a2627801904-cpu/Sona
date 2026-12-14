@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#090A0C" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="LiveSub-Hub" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" href="/static/icons/icon-192.png" />
+  <title>LiveSub-Hub</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <!-- 全局状态头：项目名 + 在线点 + 紧凑操作 -->
+  <header class="topbar">
+    <div class="brand">LiveSub-Hub</div>
+    <div class="conn"><span id="conn-dot" class="dot"></span><span id="conn-text">连接中</span></div>
+  </header>
+
+  <div id="banner" class="banner hidden"></div>
+
+  <main class="panels">
+    <!-- ============================================ Tab 1 · 副屏字幕 -->
+    <section id="tab-subs" class="panel active">
+      <div class="subs-wrap">
+        <div id="subs" class="subs"></div>
+        <button id="btn-latest" class="latest-pill hidden" type="button">
+          回到最新
+          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M8 3v9M4.5 8.5 8 12l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+      <div class="subs-toolbar">
+        <div id="modes" class="seg" role="group" aria-label="识别模型"></div>
+        <select id="preset" class="select slim" aria-label="术语预设"></select>
+        <select id="display-mode" class="select slim" aria-label="显示模式">
+          <option value="bilingual">双语</option>
+          <option value="source">原文</option>
+          <option value="translation">译文</option>
+        </select>
+        <span class="spacer"></span>
+        <button id="btn-font-down" class="icon-btn" type="button" title="缩小字号" aria-label="缩小字号">
+          <svg viewBox="0 0 16 16" width="16" height="16"><path d="M3 12 6.2 4h1.2L10.6 12M4.3 9.4h5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M11.5 8h3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+        </button>
+        <button id="btn-font-up" class="icon-btn" type="button" title="放大字号" aria-label="放大字号">
+          <svg viewBox="0 0 16 16" width="16" height="16"><path d="M2.5 12 6 4h1.2L10.7 12M3.9 9.4h5.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M12.5 6.5v4M10.5 8.5h4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+        </button>
+        <button id="btn-pause" class="icon-btn" type="button" title="暂停监听" aria-label="暂停监听">
+          <svg id="ic-pause" viewBox="0 0 16 16" width="16" height="16"><path d="M5.5 4v8M10.5 4v8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          <svg id="ic-play" viewBox="0 0 16 16" width="16" height="16" class="hidden"><path d="M5.5 4.2v7.6L11.5 8z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
+        </button>
+        <button id="btn-wakelock" class="icon-btn" type="button" title="屏幕常亮" aria-label="屏幕常亮">
+          <svg viewBox="0 0 16 16" width="16" height="16"><rect x="4.5" y="2.5" width="7" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M7 11h2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+        </button>
+        <button id="btn-clear" class="icon-btn" type="button" title="清屏" aria-label="清屏">
+          <svg viewBox="0 0 16 16" width="16" height="16"><path d="M3 4.5h10M6.5 4.5V3.2h3v1.3M4.5 4.5l.7 8.3h5.6l.7-8.3M6.7 7v3.6M9.3 7v3.6" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+      <div id="stats" class="stats-line"></div>
+    </section>
+
+    <!-- ============================================ Tab 2 · 翻译台 -->
+    <section id="tab-desk" class="panel">
+      <div class="desk-langbar">
+        <div id="target-seg" class="seg" role="group" aria-label="目标语言">
+          <button class="seg-btn active" data-lang="中文" type="button">中</button>
+          <button class="seg-btn" data-lang="English" type="button">英</button>
+          <button class="seg-btn" data-lang="日本語" type="button">日</button>
+        </div>
+        <select id="desk-preset" class="select slim" aria-label="术语预设"></select>
+      </div>
+
+      <div class="desk-io">
+        <textarea id="src-text" class="src-input" rows="4" placeholder="输入要翻译的文本"></textarea>
+        <div class="src-foot">
+          <span id="src-count" class="count mono">0</span>
+          <button id="btn-src-clear" class="text-btn" type="button">清空</button>
+          <button id="btn-translate" class="primary-btn" type="button">翻译</button>
+        </div>
+      </div>
+
+      <div class="desk-result">
+        <div id="desk-out" class="out"></div>
+        <div class="result-foot">
+          <span id="desk-meta" class="meta mono"></span>
+          <button id="btn-copy" class="text-btn" type="button">复制</button>
+        </div>
+      </div>
+
+      <div class="audio-strip">
+        <button id="btn-mic" class="strip-btn" type="button">
+          <svg viewBox="0 0 16 16" width="16" height="16"><rect x="6" y="2.5" width="4" height="7.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4 8.5a4 4 0 0 0 8 0M8 12.5V14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+          <span id="mic-label">录音</span>
+        </button>
+        <label class="strip-btn" for="audio-file">
+          <svg viewBox="0 0 16 16" width="16" height="16"><path d="M8 10.5V3.5M5 6l3-3 3 3M3.5 12.5h9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          上传音频
+        </label>
+        <input id="audio-file" type="file" accept="audio/*" class="hidden" />
+        <span id="mic-hint" class="hint"></span>
+      </div>
+      <div id="audio-out" class="out small"></div>
+      <div id="audio-meta" class="meta mono"></div>
+
+      <details id="history-box" class="history">
+        <summary>最近翻译</summary>
+        <div id="history-list" class="history-list"></div>
+      </details>
+    </section>
+
+    <!-- ============================================ Tab 3 · 连接 -->
+    <section id="tab-conn" class="panel">
+      <div class="group">
+        <div class="group-title">服务器</div>
+        <div class="setting-row">
+          <label class="setting-label" for="server-addr">地址</label>
+          <input id="server-addr" class="input mono" placeholder="192.168.3.107:8000" />
+        </div>
+        <div class="setting-row">
+          <label class="setting-label" for="token-input">口令</label>
+          <input id="token-input" class="input mono" type="password" placeholder="auth_token（可选）" />
+        </div>
+        <div class="setting-row end">
+          <button id="btn-apply-server" class="primary-btn" type="button">保存并连接</button>
+        </div>
+        <div id="conn-status" class="meta conn-detail"></div>
+      </div>
+
+      <div class="group">
+        <div class="group-title">运行状态</div>
+        <div id="run-status" class="meta conn-detail"></div>
+      </div>
+
+      <div class="group">
+        <div class="group-title">快捷键（桌面端）</div>
+        <div class="meta conn-detail mono">Ctrl+Alt+T 穿透 · Ctrl+Alt+P 暂停 · Ctrl+Alt+H 显隐</div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 底部 Tab 栏（手机固定底栏 / 桌面居中） -->
+  <nav class="tabbar">
+    <button class="tab active" data-tab="subs" type="button">
+      <svg viewBox="0 0 16 16" width="16" height="16"><path d="M2.5 4.5h11M2.5 8h7M2.5 11.5h9" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+      字幕
+    </button>
+    <button class="tab" data-tab="desk" type="button">
+      <svg viewBox="0 0 16 16" width="16" height="16"><path d="M3 3.5h4.5M5.2 3.5v1.2c0 2.6-1.4 4.6-2.7 5.8M4 6.5c.8 2 2.3 3.4 3.7 4M9 12.5l2.6-6.5 2.6 6.5M9.9 10.5h3.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      翻译
+    </button>
+    <button class="tab" data-tab="conn" type="button">
+      <svg viewBox="0 0 16 16" width="16" height="16"><path d="M5.5 10.5 3.8 12.2a2.4 2.4 0 0 1-3.4-3.4l3-3a2.4 2.4 0 0 1 3.4 0M10.5 5.5l1.7-1.7a2.4 2.4 0 0 1 3.4 3.4l-3 3a2.4 2.4 0 0 1-3.4 0M5.8 10.2l4.4-4.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" transform="translate(0.5 0.5) scale(0.94)"/></svg>
+      连接
+    </button>
+  </nav>
+
+  <!-- 401 口令模态框（替代原生 prompt） -->
+  <div id="auth-modal" class="modal-mask hidden" role="dialog" aria-modal="true" aria-label="访问口令">
+    <div class="modal">
+      <div class="modal-title">需要访问口令</div>
+      <input id="auth-input" class="input mono" type="password" placeholder="auth_token" />
+      <div class="modal-actions">
+        <button id="auth-cancel" class="text-btn" type="button">取消</button>
+        <button id="auth-ok" class="primary-btn" type="button">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/static/app.js"></script>
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", function () {
+        navigator.serviceWorker.register("/sw.js").catch(function () {});
+      });
+    }
+  </script>
+</body>
+</html>
