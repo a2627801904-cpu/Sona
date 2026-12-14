@@ -130,7 +130,7 @@ def _pipeline(config, monkeypatch):
     from app.core.process_manager import ASRState
 
     class _P:
-        asr_mode = "ja"
+        asr_mode = "jp"
         asr_state = ASRState.READY
         mt_ready = True
 

@@ -1,63 +1,55 @@
-# LiveSub-Hub 配置示例
-# 复制为 config.yaml 后按需修改；config.yaml 不进版本库。
-# 敏感项（如 auth_token）也可以写在 .env 里，环境变量优先级更高。
+# 声映 Sona 配置模板
+# 首次运行 install.bat 或 start.bat 会自动复制为 config.yaml（不进 Git）。
+# 敏感项（如 auth_token）也可写入 .env，环境变量优先级更高。
 
 server:
-  host: "0.0.0.0"          # 局域网网关监听地址
+  host: "0.0.0.0"          # 局域网服务监听地址
   port: 8000
-  auth_token: ""           # 留空=局域网免密；填值后需 Authorization: Bearer <token> 或 ?token=
+  auth_token: ""           # 留空=局域网免密；填值后需携带访问口令
 
 asr:
   exe: "vendor/speech.cpp/v0.15.0/speech.exe"
-  model_dir: "D:/work/models/speech.cpp"   # 传给 SPEECH_MODEL_DIR
-  device: "Vulkan1"        # 必须指向 NVIDIA 独显；启动时会核对，不符则告警并自动改用 NVIDIA 设备
+  model_dir: "models/speech.cpp"          # 传给 SPEECH_MODEL_DIR（相对项目根目录）
+  device: "Vulkan0"                       # 启动时自动校验 NVIDIA 独显，不符则自动修正
   host: "127.0.0.1"
   port: 8081
-  mode: "ja"               # ja | en | ja_cohere | mixed
+  mode: "jp"                              # jp | en | mix
   startup_timeout_sec: 120
-  # speech.cpp 侧预处理：本地双轨 VAD 已负责切分与抗噪，这里默认全关
-  noise_reduction: false   # 实验开关，默认关闭
-  chunking_strategy: false # 保持关闭，避免与本地 VAD 重复切分
+  # speech.cpp 侧预处理：本地双轨 VAD 已负责切分与抗噪，默认关闭
+  noise_reduction: false
+  chunking_strategy: false
   modes:
-    ja:
-      label: "日语对话"
+    jp:
+      label: "日语"
       model: "haas-ja-v1.0-dialogue"
-      http_model: "Haas-ja-v1.0-dialogue"   # 大小写敏感，必须与 /v1/models 返回的 id 一致
-      language: "ja"
-      use_keywords: true                     # 注入 presets 的 asr_keywords
-      transcript_mode: ""                    # Haas 不接受该参数，留空
+      http_model: "Haas-ja-v1.0-dialogue" # 大小写敏感，必须与 /v1/models 返回的 id 一致
+      language: "ja"                      # speech.cpp 识别语种代码
+      use_keywords: true                  # 启用日语读音词表 keywords[]
+      transcript_mode: ""                 # Haas 不接受该参数，必须留空
       preset: "wuwa_jp"
     en:
-      label: "英语精听"
+      label: "英语"
       model: "cohere-transcribe-2.0:q4_k"
       http_model: "cohere-transcribe-2.0"
-      language: "en"                         # 短切片必须显式传语种，auto 易误判
-      use_keywords: false                    # Cohere 不支持 keywords[]，严禁传
-      transcript_mode: "clean"               # 过滤口癖与结巴
+      language: "en"                      # 短切片必须显式传语种，避免误判
+      use_keywords: false                 # Cohere 不支持 keywords[]，严禁传
+      transcript_mode: "clean"            # 过滤口癖与结巴
       preset: "fps_en"
-    ja_cohere:
-      label: "日语精听"
+    mix:
+      label: "混说"
       model: "cohere-transcribe-2.0:q4_k"
       http_model: "cohere-transcribe-2.0"
-      language: "ja"
-      use_keywords: false
-      transcript_mode: "clean"
-      preset: "wuwa_jp"
-    mixed:
-      label: "多语混说"
-      model: "cohere-transcribe-2.0:q4_k"
-      http_model: "cohere-transcribe-2.0"
-      language: "auto"                       # 仅混说模式传 auto
-      use_keywords: false
+      language: "auto"                    # 仅混说模式使用 auto
+      use_keywords: false                 # Cohere 不支持 keywords[]，严禁传
       transcript_mode: "clean"
       preset: "general_en"
 
 mt:
   exe: "vendor/llama.cpp/b13101/llama-server.exe"
-  model: "D:/work/models/Hy-MT3-1.8B-Q8_0.gguf"
+  model: "models/Hy-MT3-1.8B-Q8_0.gguf"   # 相对项目根目录
   host: "127.0.0.1"
   port: 8082
-  ctx: 4096               # --parallel 2 时拆成 2 个 2048 槽位（术语+上下文余量翻倍）
+  ctx: 4096                               # --parallel 2 时每槽 2048，保证词库与上下文余量
   parallel: 2
   ngl: 99
   startup_timeout_sec: 180
@@ -67,42 +59,42 @@ mt:
   top_p: 0.6
   top_k: 20
   repeat_penalty: 1.05
-  max_tokens_live: 256    # 直播单句
-  max_tokens_api: 512     # 手机端/第三方接口
-  context_turns: 3        # 直播模式附带的最近历史句数
+  max_tokens_live: 256
+  max_tokens_api: 512
+  context_turns: 3
 
 audio:
-  device: ""              # 留空=默认 WASAPI Loopback 设备
+  device: ""                              # 留空=自动跟随默认系统输出（WASAPI Loopback）
   sample_rate: 16000
-  frame_samples: 512      # Silero VAD 在 16kHz 下的固定窗长（32ms）
+  frame_samples: 512                      # Silero VAD 在 16kHz 下的固定窗长（32ms）
   reconnect_interval_sec: 5
   vad:
-    model: "D:/work/models/silero_vad.onnx"
+    model: "models/silero_vad.onnx"       # 相对项目根目录
     pre_roll_sec: 0.25
     vad_threshold: 0.55
     min_speech_sec: 0.30
     silence_timeout_sec: 0.50
     max_segment_sec: 6.0
-    force_cut_window_sec: 0.8   # 超长时在最近 0.8s 内找 RMS 最低谷强切
+    force_cut_window_sec: 0.8
     bandpass_low_hz: 250
     bandpass_high_hz: 3500
-  asr_queue_maxsize: 2         # 队列满则丢弃最旧片段
+  asr_queue_maxsize: 2
 
 streaming:
-  enabled: true                # 渐进流式出字（边说边出草稿，停顿定稿）
-  partial_interval_haas: 0.45  # 日语 Haas 草稿快照间隔（秒）
-  partial_interval_cohere: 0.80  # Cohere 英语/混说草稿快照间隔（秒）
-  draft_mt_interval: 0.45      # 草稿翻译最小间隔（秒）
-  draft_mt_min_growth: 2       # 草稿翻译最小文本增长（字符）
+  enabled: true                           # 边说边译（草稿预览 + 停顿定稿）
+  partial_interval_haas: 0.45
+  partial_interval_cohere: 0.80
+  draft_mt_interval: 0.45
+  draft_mt_min_growth: 2
 
 ui:
-  max_lines: 2              # 悬浮窗同时显示的最近字幕条数（1~3）
-  idle_fade_sec: 8          # 无新字幕多久后淡出
-  idle_fade_enabled: true   # 关闭后字幕常驻显示
-  background_opacity: 0.35  # 0 = 纯透明浮空字幕，只靠描边保证可读
-  display_mode: "bilingual" # bilingual | source | translation
-  font_size: 22             # 译文主字号（像素）
-  src_font_ratio: 0.72      # 原文字号 = font_size * src_font_ratio
+  max_lines: 2
+  idle_fade_sec: 8
+  idle_fade_enabled: true
+  background_opacity: 0.35
+  display_mode: "bilingual"               # bilingual | source | translation
+  font_size: 22
+  src_font_ratio: 0.72
   width: 780
   height: 200
   # 全局快捷键通过 user32.RegisterHotKey 注册，不使用低级键盘钩子
@@ -110,4 +102,4 @@ ui:
     click_through: "Ctrl+Alt+T"
     pause: "Ctrl+Alt+P"
     toggle_visible: "Ctrl+Alt+H"
-  state_file: "ui_state.json"   # 位置/宽度/字号/透明度等运行期偏好，自动记忆
+  state_file: "ui_state.json"

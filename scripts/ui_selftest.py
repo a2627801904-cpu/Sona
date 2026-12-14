@@ -144,7 +144,7 @@ def main() -> int:
     state = UiState("ui_selftest_state.json", defaults={"x": 200, "y": 200})
     overlay = SubtitleOverlay(
         state,
-        [("ja", "日语对话"), ("en", "英语精听")],
+        [("jp", "日语"), ("en", "英语"), ("mix", "混说")],
         [("jp_vtuber_game", "日语 VTuber"), ("fps_en", "英语 FPS")],
         ["扬声器 (Realtek) [Loopback]"],
         controller,
@@ -153,10 +153,10 @@ def main() -> int:
     app.processEvents()
     check("overlay branded as 声映 Sona", overlay.windowTitle() == "声映 Sona", overlay.windowTitle())
 
-    overlay.apply_status(status("ready", "ja"))
+    overlay.apply_status(status("ready", "jp"))
     check(
         "ready state enables mode combo",
-        overlay.mode_combo.isEnabled() and overlay.mode_combo.currentData() == "ja",
+        overlay.mode_combo.isEnabled() and overlay.mode_combo.currentData() == "jp",
         f"combo={overlay.mode_combo.currentData()}",
     )
 
@@ -168,7 +168,7 @@ def main() -> int:
         and overlay.canvas._entries[-1]["translation"] == "你好",
     )
 
-    overlay.apply_status(status("switching", "ja"))
+    overlay.apply_status(status("switching", "jp"))
     before = len(controller.calls)
     overlay._mode_changed(0)
     check(
@@ -184,20 +184,20 @@ def main() -> int:
         "ready restores combo and follows remote switch",
         overlay.mode_combo.isEnabled() and overlay.mode_combo.currentData() == "en",
     )
-    overlay.mode_combo.setCurrentIndex(overlay.mode_combo.findData("ja"))
+    overlay.mode_combo.setCurrentIndex(overlay.mode_combo.findData("jp"))
     check(
         "local mode change reaches the backend",
-        ("mode", "ja") in controller.calls,
+        ("mode", "jp") in controller.calls,
         str(controller.calls[-3:]),
     )
 
-    overlay.apply_status(status("ready", "ja", paused=True))
+    overlay.apply_status(status("ready", "jp", paused=True))
     check("pause state reflected", overlay.pause_button.text() == "继续识别")
     overlay.toggle_pause()
     check("pause toggle reaches backend", ("paused", False) in controller.calls)
 
     # YouTube-CC minimal: ready state must show NO persistent hint text
-    overlay.apply_status(status("ready", "ja"))
+    overlay.apply_status(status("ready", "jp"))
     check("ready state has no persistent hint", overlay.canvas._hint == "",
           repr(overlay.canvas._hint))
 
@@ -269,17 +269,17 @@ def main() -> int:
     )
 
     # Dynamic Island mode pill cycles modes directly
-    overlay.apply_status(status("ready", "ja"))
+    overlay.apply_status(status("ready", "jp"))
     pill_before = overlay.dock_mode_btn.text()
     calls_before = len(controller.calls)
     overlay.dock_mode_btn.click()
     check(
         "Dynamic Island mode pill cycles ASR mode",
-        pill_before == "JA" and ("mode", "en") in controller.calls[calls_before:],
+        pill_before == "JP" and ("mode", "en") in controller.calls[calls_before:],
         f"pill={pill_before} calls={controller.calls[calls_before:]}",
     )
 
-    overlay.apply_status(status("ready", "ja"))
+    overlay.apply_status(status("ready", "jp"))
     overlay._toggle_popover()  # combos live in the popover now
     app.processEvents()
     overlay.mode_combo.showPopup()
@@ -336,7 +336,7 @@ def main() -> int:
     pump(60)
     pump(LEAVE_DEBOUNCE_MS + 250)
     check("gear collapses after popover close", not overlay.settings_button.isVisible())
-    overlay.apply_status(status("ready", "ja"))
+    overlay.apply_status(status("ready", "jp"))
 
     # ------------------------------------------------------ manual stretch
     from PySide6.QtCore import QPoint as _QP, QPointF as _QPF, Qt as _Qt
@@ -551,14 +551,14 @@ def main() -> int:
 
     # ------------------------------------------------------------------ tray
     tray = TrayIcon(
-        overlay, controller, [("ja", "日语对话"), ("en", "英语精听")],
+        overlay, controller, [("jp", "日语"), ("en", "英语"), ("mix", "混说")],
         lambda: None, lambda: None, lambda: None,
     )
-    tray.apply_status(status("switching", "ja"))
+    tray.apply_status(status("switching", "jp"))
     actions_ok = all(not a.isEnabled() for a in tray.mode_actions.values())
-    tray.apply_status(status("ready", "ja"))
+    tray.apply_status(status("ready", "jp"))
     checked = [k for k, a in tray.mode_actions.items() if a.isChecked()]
-    check("tray menu syncs state", actions_ok and checked == ["ja"], f"checked={checked}")
+    check("tray menu syncs state", actions_ok and checked == ["jp"], f"checked={checked}")
     tray_icon = make_icon()
     check(
         "tray branded as 声映 Sona with multi-size icon",

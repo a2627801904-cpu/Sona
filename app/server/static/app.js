@@ -64,10 +64,9 @@
 
   const TARGET_LANGS = ["中文", "English", "日本語"];
   const MODE_LABELS = {
-    ja: "日语对话",
-    en: "英语精听",
-    ja_cohere: "日语精听",
-    mixed: "多语混说",
+    jp: "日语",
+    en: "英语",
+    mix: "混说",
   };
   const modeLabel = (key) => MODE_LABELS[key] || key || "-";
   let targetLang = localStorage.getItem("livesub_target") || "中文";
@@ -855,7 +854,7 @@
     if (tokens.length) {
       const hint = document.createElement("div");
       hint.className = "term-chips-hint";
-      hint.textContent = "轻点词块直填词条 · 再点或 Shift+点击记为常见误识词";
+      hint.textContent = "点一下词块填入原文 · 再点或按住 Shift 点它记为「容易听错的词」";
       el.termChips.appendChild(hint);
       tokens.forEach((tok) => {
         const chip = document.createElement("button");
@@ -887,7 +886,7 @@
     const source = el.termSource.value.trim();
     const target = el.termTarget.value.trim();
     if (!source || !target) {
-      toast("请填写标准词条与期望译法");
+      toast("请填写原文和想翻译成的中文");
       return;
     }
     const s = state.status || {};

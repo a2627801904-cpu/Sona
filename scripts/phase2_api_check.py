@@ -122,7 +122,7 @@ async def main() -> None:
         # Each model only handles its own language, so only the matching asset
         # is transcribed before the hot swap below.
         mode = status["asr_mode"]
-        for wav in (("ja_vtuber.wav",) if mode.startswith("ja") else ("en_fps.wav",)):
+        for wav in (("ja_vtuber.wav",) if mode == "jp" else ("en_fps.wav",)):
             path = ASSETS / wav
             if not path.exists():
                 check(f"transcribe {wav}", False, "asset missing")
@@ -190,7 +190,7 @@ async def main() -> None:
 
         # --------------------------------------------------------- hot swap
         first = await client.post(f"{BASE}/api/asr/mode", json={"mode": "en"})
-        second = await client.post(f"{BASE}/api/asr/mode", json={"mode": "ja"})
+        second = await client.post(f"{BASE}/api/asr/mode", json={"mode": "jp"})
         check(
             "hot swap accepted + duplicate rejected with 409",
             first.status_code == 202 and second.status_code == 409,

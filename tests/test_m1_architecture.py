@@ -62,16 +62,16 @@ async def test_same_model_instant_switch_http_and_pipeline(app, ctx, monkeypatch
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         st = (await client.get("/api/status")).json()
         assert "mode_models" in st
-        assert st["mode_models"]["en"] == st["mode_models"]["mixed"]
+        assert st["mode_models"]["en"] == st["mode_models"]["mix"]
 
-        resp = await client.post("/api/asr/mode", json={"mode": "mixed"})
+        resp = await client.post("/api/asr/mode", json={"mode": "mix"})
         assert resp.status_code == 200
         body = resp.json()
         assert body["instant"] is True
         assert body["switching"] is False
-        assert body["asr_mode"] == "mixed"
+        assert body["asr_mode"] == "mix"
         assert body["asr_state"] == "ready"
-        assert body["pipeline"]["preset"] == ctx.config.asr_mode("mixed")["preset"]
+        assert body["pipeline"]["preset"] == ctx.config.asr_mode("mix")["preset"]
         assert killed == []
 
     await asyncio.sleep(0)
@@ -79,7 +79,7 @@ async def test_same_model_instant_switch_http_and_pipeline(app, ctx, monkeypatch
 
 
 async def test_cross_model_switch_enters_switching(ctx, monkeypatch):
-    ctx.processes.asr_mode = "ja"
+    ctx.processes.asr_mode = "jp"
     ctx.processes.asr_state = ASRState.READY
     ctx.processes._asr.proc = _AliveProc()
 
@@ -324,7 +324,7 @@ def test_latency_tracker_and_pipeline_status(config):
     assert summary["last"]["id"] == 5
 
     class _P:
-        asr_mode = "ja"
+        asr_mode = "jp"
         asr_state = ASRState.READY
         mt_ready = True
 
@@ -348,8 +348,8 @@ def test_latency_tracker_and_pipeline_status(config):
 
 
 def test_vad_model_path_missing_raises_clear_error(tmp_path, monkeypatch):
-    monkeypatch.setattr("app.core.paths.RESOURCE_ROOT", tmp_path / "missing_res")
-    monkeypatch.setattr("app.core.paths.APP_ROOT", tmp_path / "missing_app")
+    monkeypatch.setattr("app.core.paths.PROJECT_ROOT", tmp_path / "missing_root")
+    monkeypatch.setattr("app.core.paths.APP_ROOT", tmp_path / "missing_root")
     with pytest.raises(FileNotFoundError, match="silero_vad.onnx"):
         vad_model_path(str(tmp_path / "nope.onnx"))
 

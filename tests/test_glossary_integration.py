@@ -91,7 +91,7 @@ def test_glossary_empty_preset_no_raise(config):
     from app.core.process_manager import ASRState
 
     class _P:
-        asr_mode = "ja"
+        asr_mode = "jp"
         asr_state = ASRState.READY
         mt_ready = True
 
@@ -125,7 +125,8 @@ def _fields(config, mode, preset):
 
 
 def test_haas_keywords_comma_string(config):
-    f = _fields(config, "ja", "wuwa_jp")
+    assert list(config.asr["modes"].keys()) == ["jp", "en", "mix"]
+    f = _fields(config, "jp", "wuwa_jp")
     assert "keywords[]" in f
     # 黑盒实测结论：必须是单个逗号分隔字符串，不能是列表
     assert isinstance(f["keywords[]"], str)
@@ -135,7 +136,7 @@ def test_haas_keywords_comma_string(config):
 
 
 def test_cohere_never_keywords(config):
-    for mode, lang in (("en", "en"), ("ja_cohere", "ja"), ("mixed", "auto")):
+    for mode, lang in (("en", "en"), ("mix", "auto")):
         f = _fields(config, mode, "wuwa_jp")
         assert "keywords[]" not in f and "keywords" not in f
         assert f["language"] == lang
@@ -143,7 +144,7 @@ def test_cohere_never_keywords(config):
 
 
 def test_keywords_httpx_encoding_single_field(config):
-    f = _fields(config, "ja", "wuwa_jp")
+    f = _fields(config, "jp", "wuwa_jp")
     req = httpx.Request("POST", "http://x/", data=f)
     body = req.content.decode()
     # 单字段（只出现一次 keywords%5B%5D=），值为逗号连接

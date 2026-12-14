@@ -334,7 +334,7 @@ class ProcessManager:
         if not exe.exists():
             return []
         env = _child_env()
-        env["SPEECH_MODEL_DIR"] = self.config.asr["model_dir"]
+        env["SPEECH_MODEL_DIR"] = str(self.config.resolve_path(self.config.asr["model_dir"]))
         try:
             out = subprocess.run(
                 [str(exe), "devices"],
@@ -419,7 +419,7 @@ class ProcessManager:
 
     def _asr_env(self) -> dict[str, str]:
         env = _child_env()
-        env["SPEECH_MODEL_DIR"] = self.config.asr["model_dir"]
+        env["SPEECH_MODEL_DIR"] = str(self.config.resolve_path(self.config.asr["model_dir"]))
         return env
 
     async def _start_asr(self, mode: str) -> None:
@@ -477,7 +477,7 @@ class ProcessManager:
     def request_switch(self, mode: str) -> asyncio.Task:
         """Start a hot switch and return immediately.
 
-        Same-model switches (e.g. Cohere en <-> ja_cohere <-> mixed) flip mode
+        Same-model switches (e.g. Cohere en <-> mix) flip mode
         in place without killing or reloading speech.cpp. Cross-model switches
         transition to SWITCHING before returning so concurrent requests reject.
         """

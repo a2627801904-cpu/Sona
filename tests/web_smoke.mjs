@@ -237,13 +237,13 @@ Object.defineProperty(subsEl, "innerHTML", {
 });
 
 const statusMsg = (sid, extra = {}) => ({
-  type: "status", session_id: sid, asr_state: "ready", asr_mode: "ja",
-  mt_ready: true, modes: ["ja", "en"], presets: [{ name: "p", label: "P", terms: 3 }],
+  type: "status", session_id: sid, asr_state: "ready", asr_mode: "jp",
+  mt_ready: true, modes: ["jp", "en", "mix"], presets: [{ name: "p", label: "P", terms: 3 }],
   pipeline: { paused: false, preset: "p" }, ...extra,
 });
 
 dispatch(statusMsg("AAA"));
-check("modes rendered as seg chips", byId("modes").children.length === 2);
+check("modes rendered as seg chips", byId("modes").children.length === 3);
 dispatch({ type: "subtitle", id: 1, source: "hello", lang: "en", asr_ms: 12 });
 check("subtitle line appended", subsEl.children.length === 1);
 dispatch({ type: "translation", id: 1, translation: "你好", mt_ms: 30 });
@@ -274,7 +274,7 @@ const activeChip = byId("modes").children.find((c) => c.classList.contains("acti
 check("error banner shown", byId("banner").textContent.includes("重试"));
 activeChip.onclick();
 await new Promise((r) => setImmediate(r));
-check("error state: clicking current mode retries", modeCalls.some((c) => String(c.url).includes("/api/asr/mode") && String(c.body).includes('"ja"')), JSON.stringify(modeCalls));
+check("error state: clicking current mode retries", modeCalls.some((c) => String(c.url).includes("/api/asr/mode") && String(c.body).includes('"jp"')), JSON.stringify(modeCalls));
 
 // switching disables chips
 dispatch(statusMsg("BBB", { asr_state: "switching" }));
@@ -410,7 +410,7 @@ const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}]/u;
 check("html has no emoji", !emojiRe.test(html));
 check("html uses inline SVG icons", (html.match(/<svg/g) || []).length >= 10);
 check("no setInterval in app.js", !/\bsetInterval\s*\(/.test(appJs));
-check("sw cache bumped to sona-v8", swJs.includes("sona-v8"));
+check("sw cache bumped to sona-v9", swJs.includes("sona-v9"));
 check("html declares dark color-scheme meta", html.includes('name="color-scheme" content="dark"'));
 check("css uses @starting-style and prefers-reduced-motion", css.includes("@starting-style") && css.includes("prefers-reduced-motion"));
 
@@ -445,7 +445,7 @@ fetchHandler = async (url, opts) => {
   return {
     ok: true, status: 200,
     json: async () => ({
-      ...statusMsg("BBB", { asr_mode: "mixed", mode_models: { ja: "haas", en: "cohere", mixed: "cohere" } }),
+      ...statusMsg("BBB", { asr_mode: "mix", mode_models: { jp: "haas", en: "cohere", mix: "cohere" } }),
       ok: true, switching: false, instant: true,
     }),
     statusText: "OK",
@@ -453,19 +453,19 @@ fetchHandler = async (url, opts) => {
 };
 dispatch(statusMsg("BBB", {
   asr_mode: "en",
-  modes: ["ja", "en", "mixed"],
-  mode_models: { ja: "haas", en: "cohere", mixed: "cohere" },
+  modes: ["jp", "en", "mix"],
+  mode_models: { jp: "haas", en: "cohere", mix: "cohere" },
 }));
 byId("banner").className = "banner hidden";
-const mixedChip = byId("modes").children.find((c) => c.dataset.mode === "mixed");
-mixedChip.onclick();
+const mixChip = byId("modes").children.find((c) => c.dataset.mode === "mix");
+mixChip.onclick();
 await new Promise((r) => setImmediate(r));
 await new Promise((r) => setImmediate(r));
 check(
   "instant same-model switch skips 20s banner and shows toast",
   byId("banner").classList.contains("hidden")
     && byId("toast").textContent.includes("已切换至")
-    && instantCalls.some((c) => String(c.body).includes("mixed")),
+    && instantCalls.some((c) => String(c.body).includes("mix")),
 );
 
 // Quick-add term modal submits /api/preset/quick_add

@@ -5,7 +5,7 @@
  * or cached (P2-7: no stale downloads, no credentials in CacheStorage).
  */
 
-const CACHE = "sona-v8";
+const CACHE = "sona-v9";
 const SHELL = [
   "/",
   "/static/style.css",

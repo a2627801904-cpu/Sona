@@ -1,313 +1,164 @@
-# LiveSub-Hub
+# 声映 Sona
 
-100% 本地离线的 **游戏直播双语字幕 + 局域网手机翻译中枢**。
+> **声起字映，100% 本地离线的实时双语字幕工具（桌面浮窗 + 手机/平板副屏 PWA）**
 
-* **PC 端**：抓系统内录 → 双轨抗噪 VAD → speech.cpp 识别 → Hy-MT3 翻译 → PySide6 游戏 HUD 悬浮字幕
-* **手机端**：扫码打开 Web 界面，当作第二块字幕屏或随身翻译台
-* **第三方 App**：提供 OpenAI 兼容接口，沉浸式翻译 / 屏幕翻译工具 / iOS 快捷指令都能直接接
-
-全程不联网、不上传、显存占用约 3.3 GB。
+无需云端 API、无需订阅费，直接捕获 Windows 系统声音（直播、游戏、视频、会议），在本地消费级显卡上以 **~300 ms 首草稿延迟** 完成实时语音听写与双语翻译，并以极简通透的字幕浮窗呈现在桌面或局域网任意副屏设备上。
 
 ---
 
-## 一、一键启动
+## 界面预览
 
-| 场景 | 双击运行 | 说明 |
-| --- | --- | --- |
-| 完整桌面版（推荐） | `start.bat` | 网关 + 引擎 + 内录 + HUD 悬浮窗 + 托盘 |
-| 只给手机当服务器 | `start_headless.bat` | 后台挂机，不显示悬浮窗 |
-| 终端调试 | `.venv\Scripts\python.exe -m app.main --cli` | 把双语流直接打印到终端 |
+> 截图占位：桌面影院级双语字幕浮窗 / 控制中心 / 手机副屏 PWA（影院沉浸模式）
+>
+> `docs/screenshots/desktop-hud.png` · `docs/screenshots/web-pwa.png`
 
-`start.bat` 会自动检查 `.venv`，缺少 `config.yaml` 时从 `config.example.yaml` 拷贝一份。
-首次运行需先安装依赖：
+---
+
+## 核心特性
+
+- **极低延迟流式听译**：Silero VAD 双轨切句 + `speech.cpp`（Vulkan）+ `Hy-MT3-1.8B`（CUDA），说话中约 300ms 出现草稿预览、400ms 同步草稿译文，停顿后平滑落定。
+- **三档精简语言模式（`jp` / `en` / `mix`）**：日语对话由 `Haas-ja` 负责（支持日语读音词表），英语与多语混说由 `Cohere Transcribe 2.0` 负责，`en ↔ mix` 同模型无感秒切。
+- **苹果级极简桌面浮窗（PySide6）**：
+  - 闲置态 100% 隐形，无边框、双层描边抗高亮背景；悬停浮现 Dynamic Island 快捷胶囊，右键任意位置就地呼出控制中心。
+  - **直接操控**：`Ctrl + 滚轮` 直调字号、`Shift + 滚轮` 直调背景透度、双击复制当前句、拖动自动磁吸屏幕中轴与安全边距。
+  - **锁定浮窗（点击穿透）**：玩游戏 / 看直播不抢鼠标焦点，支持全局快捷键随时呼回。
+- **零门槛词库与纠错**：
+  - 桌面端与 Web 端均支持「点词成词」（轻点当前字幕词块自动填入原文或听错词）、多步撤销删行与热重载，保存后下一句立即生效。
+- **局域网副屏 Web PWA**：扫码即连手机/平板/副屏浏览器，支持影院沉浸模式、屏幕常亮、5 秒清屏撤销、文本翻译台与音频导入识别。
+
+---
+
+## 硬件与系统要求
+
+| 项目 | 最低 / 推荐要求 |
+| :--- | :--- |
+| 操作系统 | Windows 10 / 11（64 位，用于 WASAPI 系统内录） |
+| 显卡 | NVIDIA 独显，**8 GB 及以上显存**（支持 CUDA + Vulkan） |
+| 内存 | 16 GB 及以上 |
+| 运行环境 | Python 3.10+ 或 [uv](https://docs.astral.sh/uv/)（由安装脚本自动创建独立 `.venv`） |
+
+> 典型资源占用：显存约 3.3–3.9 GB，内存约 2.1 GB，桌面浮窗静止态 CPU 占用接近 0%。
+
+---
+
+## 目录结构
+
+```text
+.
+├── install.bat              # Windows 一键安装与环境体检入口（推荐双击）
+├── install.ps1              # PowerShell 安装脚本（支持 -CheckOnly / -SkipDownload）
+├── start.bat                # 启动桌面字幕浮窗（无黑框窗口）
+├── start_headless.bat       # 纯后台模式（仅引擎 + Web 副屏服务）
+├── config.example.yaml      # 配置模板（安装时自动生成本地 config.yaml）
+├── presets/                 # 场景词库（YAML，可随界面热编辑）
+├── models/                  # 本地模型权重目录（不进 Git）
+│   ├── silero_vad.onnx
+│   ├── Hy-MT3-1.8B-Q8_0.gguf
+│   └── speech.cpp/          # Haas-ja 与 Cohere 2.0 GGUF
+├── vendor/                  # 本地推理引擎目录（不进 Git）
+│   ├── speech.cpp/v0.15.0/speech.exe
+│   └── llama.cpp/b13101/llama-server.exe
+├── assets/                  # 应用图标（app_icon.ico）
+├── app/                     # 核心源码（audio / core / services / server / ui）
+├── scripts/                 # 自检、延迟基准、桌面快捷方式等工具脚本
+└── tests/                   # pytest 单元测试与 Web 冒烟测试
+```
+
+---
+
+## 快速开始（一键安装）
+
+### 1. 克隆仓库并运行安装向导
 
 ```powershell
-uv sync
+git clone <你的仓库地址> sona
+cd sona
 ```
 
-没有 `uv` 时：
+双击运行 **`install.bat`**（或在终端运行 `.\install.ps1`），脚本会自动完成：
+1. 检测 `uv` 或 Python 3.10+，创建独立虚拟环境 `.venv` 并安装全部依赖；
+2. 从 `config.example.yaml` 初始化本地 `config.yaml`（不会覆盖已有配置）；
+3. 自动检测并尝试拉取所需模型与引擎；若因网络原因无法自动下载，会打印清晰的一键下载链接与精确放置路径。
+
+> 常用参数：
+> - `.\install.ps1 -CheckOnly`：仅体检环境与模型是否就绪，不修改任何文件。
+> - `.\install.ps1 -SkipDownload`：仅配置 Python 环境与 `config.yaml`，模型稍后手动放入。
+
+### 2. 模型与引擎放置清单
+
+若选择手动准备，将文件放到项目内对应相对路径即可（换盘符或换电脑无需修改任何绝对路径）：
+
+| 资产 | 放置路径 | 说明 |
+| :--- | :--- | :--- |
+| Silero VAD (~2 MB) | `models/silero_vad.onnx` | 实时语音活动检测与切句 |
+| Hy-MT3 翻译模型 (~1.9 GB) | `models/Hy-MT3-1.8B-Q8_0.gguf` | 本地双语翻译大模型 |
+| speech.cpp 引擎 | `vendor/speech.cpp/v0.15.0/speech.exe` | Vulkan 语音识别引擎（Windows x64） |
+| Haas 日语模型 (~650 MB) | `models/speech.cpp/`（用 `speech.exe pull haas-ja-v1.0-dialogue`） | `jp` 模式专用 |
+| Cohere 2.0 模型 (~1.2 GB) | `models/speech.cpp/`（用 `speech.exe pull cohere-transcribe-2.0:q4_k`） | `en` / `mix` 模式共用 |
+| llama.cpp 引擎 | `vendor/llama.cpp/b13101/llama-server.exe` | CUDA 翻译推理引擎（含对应 CUDA DLL） |
+
+### 3. 启动使用
+
+- **桌面字幕浮窗（推荐）**：双击 `start.bat`
+- **纯后台 + 副屏模式**：双击 `start_headless.bat`
+- **创建桌面快捷方式（可选）**：`.venv\Scripts\python.exe scripts\create_shortcut.py`
+
+---
+
+## 三档听译模式说明
+
+| 模式键 | 显示名称 | 底层识别模型 | 适用场景与特点 |
+| :---: | :---: | :--- | :--- |
+| **`jp`** | 日语 | `Haas-ja-v1.0-dialogue` | 日语直播、VTuber、日配游戏；支持日语读音词表引导专名 |
+| **`en`** | 英语 | `Cohere Transcribe 2.0` | 纯英语游戏语音、解说、视频；显式英文识别，支持听错词纠错 |
+| **`mix`** | 混说 | `Cohere Transcribe 2.0` | 多语穿插或语种不固定场景；与 `en` 共用显存模型，切换**无需重启、秒切生效** |
+
+命令行也可直接覆盖初始模式，例如：`.venv\Scripts\python.exe -m app.main --mode en`。
+
+---
+
+## 常用快捷键
+
+- **桌面全局快捷键**：`Ctrl+Alt+T` 锁定/解锁浮窗（点击穿透） · `Ctrl+Alt+P` 暂停/继续识别 · `Ctrl+Alt+H` 显示/隐藏浮窗
+- **桌面浮窗直接操控**：`Ctrl+滚轮` 调字号 · `Shift+滚轮` 调背景透度 · `双击` 复制当前句 · `右键` 打开控制中心
+- **Web 副屏快捷键**：`Space` 暂停/继续 · `F` 影院沉浸模式 · `+`/`-` 调字号 · `C` 复制最新句 · `1`/`2`/`3` 切换标签页 · `Esc` 退出弹窗或沉浸
+
+---
+
+## 常见问题
+
+**Q：启动提示未找到 NVIDIA Vulkan 设备，或者字幕识别特别慢？**  
+A：确认已安装最新 NVIDIA 显卡驱动。声映启动时会自动扫描 `speech devices` 并优先绑定 NVIDIA 独显；如有多张显卡，可在 `config.yaml` 中调整 `asr.device`。
+
+**Q：如何给手机/平板副屏开启访问口令？**  
+A：在 `config.yaml` 的 `server.auth_token`（或 `.env` 的 `LIVESUB_AUTH_TOKEN`）中填入任意口令，重启后在桌面控制中心点击「连接副屏」扫码，口令会自动安全写入副屏本地并从地址栏抹除。
+
+**Q：专有名词或人名老是听错/翻错怎么办？**  
+A：悬停桌面浮窗点击 `+`（或在 Web 端轻点字幕行选择 `+词条`），点选原句词块即可填入「原文里怎么写」与「想翻译成什么」；若识别拼错，展开下方「听不准时再填」填入容易听错的拼法或日语假名读音，保存后下一句立即生效。
+
+---
+
+## 开发与自动化测试
 
 ```powershell
-python -m venv .venv
-.venv\Scripts\pip install -e .
+# 后端单元测试
+.venv\Scripts\python.exe -m pytest tests/ -q
+
+# Web 前端与 Service Worker 冒烟测试
+node tests/web_smoke.mjs
+
+# 桌面 HUD / 交互 / 托盘无头自检（请先关闭运行中的实例）
+.venv\Scripts\python.exe scripts/ui_selftest.py
+
+# 真实引擎流式延迟基准
+.venv\Scripts\python.exe scripts/streaming_latency.py
+
+# 端到端启动、鉴权与优雅退出验收（18 项）
+.venv\Scripts\python.exe scripts/release_acceptance.py
 ```
-
-### 默认全局快捷键
-
-快捷键通过 Windows 原生 `RegisterHotKey` 注册，**不使用任何低级键盘钩子**，不会被游戏反作弊误报，也不需要管理员权限。
-
-| 快捷键 | 作用 |
-| --- | --- |
-| `Ctrl + Alt + T` | 开关鼠标穿透（开启后点击直接落到游戏窗口） |
-| `Ctrl + Alt + P` | 暂停 / 恢复音频监听 |
-| `Ctrl + Alt + H` | 隐藏 / 显示字幕悬浮窗 |
-
-若某个组合键已被其他软件占用，程序不会崩溃：日志里会记一条警告，托盘弹出气泡提示。
-
-### 悬浮窗怎么用
-
-* 鼠标移入窗口 → 顶部浮出工具栏（暂停、识别模型、术语预设、显示模式、条数、VAD 灵敏度、底框透明度、音频设备、手机配对、鼠标穿透）
-* 直接拖拽移动；拖右边缘 / 下边缘 / 右下角调整大小
-* 位置、大小、字号、透明度、显示模式等偏好自动记忆在 `ui_state.json`
-* **拉伸字幕框**：拖右边缘调宽度、拖下边缘调高度、拖右下角同时调整；拉高后高度保持为你设定的下限（字幕少时不回缩），拉回原高度以下即恢复自动贴合内容；托盘「重置位置」同时恢复自动高度
-* 默认 8 秒没有新字幕自动淡出，新字幕、状态变更或鼠标移入时立刻恢复
-* 底框透明度可以拉到 0%（纯浮空字幕），字幕自带黑色描边，在白色闪光和高饱和画面上依然清晰
 
 ---
 
-## 二、手机局域网扫码连接
+## License
 
-1. PC 上启动 `start.bat`，首次运行会弹出或托盘里点「打开手机配对二维码」。
-2. 弹窗里选择手机能访问的局域网地址（优先 `192.168.x.x`），用手机相机或微信扫二维码。
-3. 手机浏览器打开后有两个标签页：
-   * **字幕屏**：与 PC 同步的实时双语字幕，可远程暂停、切模型、换预设、调 VAD
-   * **翻译台**：文本翻译、上传音频翻译、实时录音翻译
-
-手机和电脑必须在同一局域网。若扫不开，先放行防火墙端口。
-
-### 放行 Windows Defender 防火墙（管理员 PowerShell，一条命令）
-
-```powershell
-New-NetFirewallRule -DisplayName "LiveSub-Hub 8000" -Direction Inbound -Protocol TCP -LocalPort 8000 -Action Allow -Profile Private
-```
-
-### 手机实时录麦的注意事项
-
-浏览器只在**安全上下文**（HTTPS 或 localhost）开放麦克风。手机通过 `http://192.168.x.x:8000` 访问时不属于安全上下文，页面会自动把录音按钮置灰并提示：
-
-> 当前非安全上下文，无法实时录麦；请改用上方「上传音频」，或为服务配置本地 HTTPS。
-
-此时用「上传音频」即可完成同样的识别 + 翻译；文本翻译和字幕屏不受影响。
-
----
-
-## 三、第三方 App 接入
-
-网关地址（Base URL）形如 `http://192.168.3.107:8000`，二维码弹窗里有「复制接口 Base URL」按钮。
-如果 `config.yaml` / `.env` 里配置了 `auth_token`，请求要带 `Authorization: Bearer <token>`。
-
-### 1. 沉浸式翻译（自定义 OpenAI 兼容接口）
-
-在沉浸式翻译的「设置 → 翻译服务 → 自定义」里填：
-
-| 字段 | 填写内容 |
-| --- | --- |
-| 服务类型 | OpenAI 兼容接口 |
-| 接口地址 / Base URL | `http://192.168.3.107:8000/v1` |
-| API Key | 留空；若配置了口令则填口令 |
-| 模型 | `hy-mt3-1.8b` |
-| 温度 | 0.7 |
-| 提示词 | 留空即可（服务端会自动剥离 `system` 角色并按 Hy-MT3 官方格式重建） |
-
-服务端行为：自动识别目标语种（`system` 里写「翻译成中文」「translate into English」都能识别），
-丢弃 `system` 消息，只把最后一条 `user` 文本按官方单轮格式送进 Hy-MT3，流式与非流式都支持。
-
-### 2. iOS 快捷指令（调用 `/api/translate`）
-
-新建快捷指令 → 添加「获取 URL 内容」动作：
-
-| 字段 | 填写内容 |
-| --- | --- |
-| URL | `http://192.168.3.107:8000/api/translate` |
-| 方法 | `POST` |
-| 请求头 | `Content-Type: application/json`（有口令再加 `Authorization: Bearer <token>`） |
-| 请求体 | JSON：`{"text": "要翻译的文本", "target_lang": "中文"}` |
-
-可选字段：
-
-```json
-{
-  "text": "Rotate to the objective and hold the flank.",
-  "target_lang": "中文",
-  "source_lang": "auto",
-  "preset": "fps_en",
-  "use_context": false
-}
-```
-
-返回：
-
-```json
-{
-  "text": "Rotate to the objective and hold the flank.",
-  "translation": "轮换前往目标点并守住侧翼。",
-  "target_lang": "中文",
-  "glossary_terms": 2,
-  "latency_ms": 96.4
-}
-```
-
-把返回的 `translation` 用「显示文本」或「朗读文本」输出即可。
-
-### 3. 其他可用接口
-
-| 接口 | 用途 |
-| --- | --- |
-| `POST /v1/chat/completions` | OpenAI 兼容翻译代理（自动剥离 `system`，支持 `stream: true/false`） |
-| `POST /v1/audio/transcriptions` | 语音识别，可加 `translate_to=zh` 一步返回双语 |
-| `GET /api/status` | 引擎状态、当前模型、流水线计数 |
-| `POST /api/asr/mode` | 热切换识别模型（切换中重复请求返回 409） |
-| `GET /api/qr.png` | 配对二维码 PNG |
-| `WS /ws/subtitles` | 实时字幕推送（先原文、后按 `utterance_id` 回填译文） |
-
----
-
-## 四、自定义游戏术语与日语读音
-
-术语放在 `presets/*.yaml`，共三类字段：
-
-```yaml
-name: jp_vtuber_game
-label: 日语 VTuber 游戏
-
-# 1) Haas 日语模型的读音/写法映射（仅 Haas 支持，Cohere 模型不会收到该字段）
-asr_keywords:
-  - "実況=じっきょう"     # 写法=读音
-  - "配信=はいしん"
-  - "凸=とつ"
-  - "リスナー"            # 只给写法，让模型自行决定读音
-
-# 2) Hy-MT3 术语表：源词 翻译成 目标词
-glossary:
-  - source: "実況"
-    target: "实况"
-  - source: "配信"
-    target: "直播"
-  - source: "凸"
-    target: "串门"
-
-default_target_lang: 中文
-```
-
-要点：
-
-* `asr_keywords` **只对 Haas-ja 模型生效**。Cohere 模型不支持 `keywords[]`，服务端严禁下发，混用会直接报错。
-* `glossary` 在翻译时**按命中注入**：只有源文本里实际出现的词条才会进提示词，并且词条目标语种必须与本次 `target_lang` 同向，避免跨语向串词。
-* 改完保存即可，手机端和悬浮窗的「术语预设」下拉框会自动出现新预设，无需重启。
-* 三个内置预设：`jp_vtuber_game`（日语 VTuber）、`fps_en`（英语 FPS）、`default_gaming`（英日混说）。
-
----
-
-## 五、常见问题排查
-
-### 1. 识别不出声 / 明显变慢 → 确认走的是 NVIDIA 独显
-
-`speech.cpp` 的 `auto` 设备可能落到 AMD 780M 核显上。配置里固定：
-
-```yaml
-asr:
-  device: "Vulkan1"
-```
-
-启动时会自动执行 `speech devices` 校验：设备不是 NVIDIA GPU 时会告警并自动改用 NVIDIA 设备，
-状态里可通过 `device_used` / `device_warning` 查看。手动确认：
-
-```powershell
-vendor\speech.cpp\v0.15.0\speech.exe devices
-```
-
-### 2. 延迟忽高忽低 → 检查系统代理
-
-所有本地请求（8081 / 8082）都使用 `httpx.AsyncClient(trust_env=False)` 复用连接，**不经过系统代理**。
-如果你自己在终端里用 `curl` 调试，记得加 `--noproxy '*'`，否则会被 `HTTP_PROXY=127.0.0.1:10809` 劫持。
-
-### 3. 手机打不开页面
-
-* 确认手机和电脑在同一 Wi-Fi；
-* 放行防火墙 8000 端口（见上文一条命令）；
-* 弹窗里换另一个 IPv4（虚拟网卡 / Tailscale 地址也可以试）；
-* 探测失败时可用 `LIVESUB_LAN_IP=192.168.x.x` 手动指定。
-
-### 4. 切换识别模型要等很久
-
-模型热切换需要重新加载权重并编译 Vulkan 着色器，冷启动约 18–26 秒，缓存命中后约 3 秒。
-切换期间悬浮窗和手机端都会显示「模型切换中（约 20 秒）…」，此时重复点击会被忽略（接口返回 409）。
-
-### 5. 退出后还有残留进程
-
-引擎子进程已挂到 Windows Job Object 上：主程序无论正常退出还是被强制结束，
-`speech.exe` / `llama-server.exe` 都会被系统一并回收，显存随之释放。
-
-### 6. 字幕在静音时刷屏
-
-不会。本地双轨 VAD（250–3500 Hz 带通 + CPU Silero）只负责判断语音边界，纯静音不会产生任何分段，
-识别结果还会再过一层重复/幻觉过滤。
-
----
-
-## 六、目录结构
-
-```
-app/                    Python 主程序（PC 端全部源码）
-  audio/                capture.py（WASAPI 内录）  vad.py（双轨抗噪 VAD）
-  core/                 config.py  paths.py（开发/打包双根路径）  desktop.py（无控制台流重定向 + 单实例锁）
-                        process_manager.py（引擎生命周期 + 热切换）  pipeline.py
-  services/             asr_service.py  mt_service.py（Hy-MT3 提示词与优先级调度）
-  server/               api.py（FastAPI 网关）  static/（Web PWA：三页界面 + sw.js）
-  ui/                   overlay.py（HUD 极简字幕框 + ⚙ 设置浮层）  tray.py  qr_dialog.py  hotkeys.py  settings.py  bridge.py  preset_dialog.py
-assets/                 app_icon.ico（应用图标）
-presets/                术语预设（YAML，可自行扩展；支持 glossary[].aliases 错听归一化）
-scripts/                构建与验收脚本（build_desktop / release_acceptance / ui_selftest / streaming_latency 等）
-tests/                  PC pytest 回归 + web_smoke.mjs 前端冒烟；assets/ 测试音频（不进版本库）
-docs/                   审计与修复报告（audit-report / fix-report / uiux-report）
-vendor/                 speech.cpp 与 llama.cpp 可执行文件（不进版本库）
-dist/                   打包产物：LiveSub-Hub/（桌面端）（不进版本库）
-logs/                   运行日志；archive/ 存放历史调试与 QA 截图（不进版本库）
-config.yaml             实际配置（不进版本库；模板见 config.example.yaml）
-ui_state.json           HUD 窗口偏好（自动生成，不进版本库）
-build/  *.egg-info/     PyInstaller / pip 可再生中间产物（可随时删除，不进版本库）
-```
-
-维护提示：
-* `build/`、`livesub_hub.egg-info/`、`.pytest_cache/` 均为可再生目录，磁盘紧张时可直接删除，下次打包/安装自动重建。
-* 历史调试日志与 QA 截图统一归档在 `logs/archive/`，`logs/` 根部只保留引擎运行日志与最近一轮验收证据。
-* 三份质量报告在 `docs/`（根目录同名文件为会话留存的原件，内容一致）。
-
----
-
-## 七、打包成独立桌面软件（零黑框）
-
-```powershell
-# 1. 生成图标（assets/app_icon.ico + PWA 图标）
-.venv\Scripts\python.exe scripts\make_icons.py
-
-# 2. PyInstaller 打包到 dist\LiveSub-Hub\LiveSub-Hub.exe（--onedir --windowed --noconsole）
-.venv\Scripts\python.exe scripts\build_desktop.py
-
-# 3. 在桌面创建快捷方式（wscript 实现，全程无控制台窗口）
-.venv\Scripts\python.exe scripts\create_shortcut.py
-```
-
-打包要点：
-
-* `vendor/`、`presets/`、`config.yaml`、`logs/` 保留在 exe 同级目录，方便编辑；`vendor/` 以硬链接同步，不重复占用磁盘。
-* 静态资源（Web 界面、Silero VAD 模型、图标）打包进 exe 内部，兼容 `_MEIPASS`。
-* `--windowed` 模式下 `sys.stdout/stderr` 为 `None`，已自动重定向到 `logs/app.log`；uvicorn 使用 `log_config=None` 避免调用 `isatty()` 崩溃。
-* 所有子进程（`speech.exe`、`llama-server.exe`、`taskkill`、`ipconfig`）均带 `CREATE_NO_WINDOW`，彻底无黑框。
-* 命名互斥锁防双开：重复双击 exe 只会弹出提示，不会重复拉起引擎。
-* 退出（托盘 → 退出程序，或关窗口）后 Windows Job Object 保证引擎进程、端口与显存 100% 清零。
-
----
-
-## 八、启动参数
-
-```powershell
-.venv\Scripts\python.exe -m app.main --help
-```
-
-| 参数 | 说明 |
-| --- | --- |
-| （无） | 完整桌面模式 |
-| `--headless` | 网关 + 引擎 + 内录，无 GUI |
-| `--cli` | 终端调试模式 |
-| `--no-audio` | 只跑网关，不抓音频 |
-| `--audio-file <wav>` | 用音频文件替代系统内录（调试双轨 VAD 用） |
-| `--mode <ja/en/ja_cohere/mixed>` | 覆盖初始识别模型 |
-| `--preset <name>` | 覆盖初始术语预设 |
-| `--host` / `--port` | 覆盖网关监听地址与端口 |
-
----
-
-## 九、Android 客户端（已废弃）
-
-Android 原生客户端已于 2026-12-13 废弃移除，不再开发手机版。手机访问请使用 Web PWA（扫码打开局域网页面即可，功能见第二节）。
+MIT

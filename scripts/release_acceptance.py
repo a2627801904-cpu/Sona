@@ -1,7 +1,7 @@
-"""Post-fix release acceptance against the FROZEN exe.
+"""End-to-end runtime acceptance against the source (.venv) launch.
 
-1. Launch dist/LiveSub-Hub/LiveSub-Hub.exe (headless gateway for determinism,
-   then a desktop-mode run for the graceful-exit check).
+1. Launch ``.venv/Scripts/python.exe -m app.main`` (headless gateway for
+   determinism, then desktop mode for the graceful-exit check).
 2. Hold an ACTIVE /ws/subtitles connection, trigger quit, assert clean exit
    within ~3s and zero leftover engine processes / listening ports.
 3. Auth coverage: 401 without token, query-token and Bearer both accepted,
@@ -24,7 +24,7 @@ import httpx
 import websockets
 
 ROOT = Path(__file__).resolve().parents[1]
-EXE = ROOT / "dist" / "LiveSub-Hub" / "LiveSub-Hub.exe"
+PY = ROOT / ".venv" / "Scripts" / "python.exe"
 BASE = "http://127.0.0.1:8000"
 WS = "ws://127.0.0.1:8000/ws/subtitles"
 
@@ -49,7 +49,7 @@ def engine_procs() -> list[str]:
     hits = []
     for line in out.splitlines():
         low = line.lower()
-        if "speech.exe" in low or "llama-server.exe" in low or "livesub-hub.exe" in low:
+        if "speech.exe" in low or "llama-server.exe" in low:
             hits.append(line.split(",")[0].strip('"'))
     return hits
 
@@ -89,13 +89,13 @@ async def phase_headless() -> None:
     env = dict(os.environ)
     env.pop("LIVESUB_AUTH_TOKEN", None)
     proc = subprocess.Popen(
-        [str(EXE), "--headless"], cwd=str(EXE.parent), env=env,
+        [str(PY), "-m", "app.main", "--headless"], cwd=str(ROOT), env=env,
         creationflags=subprocess.CREATE_NO_WINDOW,
     )
     try:
         async with httpx.AsyncClient(trust_env=False, timeout=10.0) as client:
             st = await wait_ready(client)
-            check("frozen exe boots to ready", True, f"mode={st['asr_mode']} session={st.get('session_id')}")
+            check("app boots to ready (headless)", True, f"mode={st['asr_mode']} session={st.get('session_id')}")
             check("status carries session_id", bool(st.get("session_id")))
 
             # WS snapshot + replay while active
@@ -124,7 +124,7 @@ async def phase_auth_on() -> None:
     env = dict(os.environ)
     env["LIVESUB_AUTH_TOKEN"] = "acceptance-secret"
     proc = subprocess.Popen(
-        [str(EXE), "--headless"], cwd=str(EXE.parent), env=env,
+        [str(PY), "-m", "app.main", "--headless"], cwd=str(ROOT), env=env,
         creationflags=subprocess.CREATE_NO_WINDOW,
     )
     try:
@@ -162,13 +162,13 @@ async def phase_desktop_graceful_exit() -> None:
     env = dict(os.environ)
     env.pop("LIVESUB_AUTH_TOKEN", None)
     proc = subprocess.Popen(
-        [str(EXE)], cwd=str(EXE.parent), env=env,
+        [str(PY), "-m", "app.main"], cwd=str(ROOT), env=env,
         creationflags=subprocess.CREATE_NO_WINDOW,
     )
     try:
         async with httpx.AsyncClient(trust_env=False, timeout=10.0) as client:
             await wait_ready(client)
-            check("desktop exe boots to ready", True)
+            check("desktop app boots to ready", True)
             async with websockets.connect(WS) as ws:
                 first = json.loads(await asyncio.wait_for(ws.recv(), 10))
                 check("active WS established before quit", first.get("type") == "status")
@@ -211,8 +211,8 @@ async def phase_desktop_graceful_exit() -> None:
 
 
 async def main() -> int:
-    if not EXE.exists():
-        print("exe missing"); return 1
+    if not PY.exists():
+        print("venv python missing (run install.bat first)"); return 1
     await phase_headless()
     await phase_auth_on()
     await phase_desktop_graceful_exit()

@@ -1,10 +1,9 @@
-"""Desktop runtime hardening for PyInstaller ``--windowed`` builds.
+"""Desktop runtime hardening for console-less (``pythonw.exe``) launches.
 
-* ``sys.stdout`` / ``sys.stderr`` are ``None`` without a console, which breaks
-  ``print()`` and any logger with a ``StreamHandler`` — they are redirected to
-  ``logs/app.log`` (or a null sink when the log dir is not writable).
-* A named mutex makes a second ``LiveSub-Hub.exe`` click notify instead of
-  double-starting the engines.
+* ``sys.stdout`` / ``sys.stderr`` are ``None`` when launched without a console,
+  which breaks ``print()`` and any logger with a ``StreamHandler`` — they are
+  redirected to ``logs/app.log`` (or a null sink when the log dir is read-only).
+* A named mutex makes a second launch notify instead of double-starting engines.
 """
 
 from __future__ import annotations
@@ -50,22 +49,21 @@ def _log_file() -> Path | None:
 
 
 def redirect_stdio() -> None:
-    """Give windowed builds real stdout/stderr streams before anything logs."""
-    if getattr(sys, "frozen", False):
-        if sys.stdout is None or sys.stderr is None:
-            target: Any = _log_file()
-            if target is None:
-                target = NullWriter()
-            if sys.stdout is None:
-                sys.stdout = target
-            if sys.stderr is None:
-                sys.stderr = target
-            logging.getLogger().handlers.clear()
-            handler = logging.StreamHandler(sys.stdout)
-            handler.setFormatter(
-                logging.Formatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s")
-            )
-            logging.getLogger().addHandler(handler)
+    """Give console-less (pythonw.exe) launches real stdout/stderr streams."""
+    if sys.stdout is None or sys.stderr is None:
+        target: Any = _log_file()
+        if target is None:
+            target = NullWriter()
+        if sys.stdout is None:
+            sys.stdout = target
+        if sys.stderr is None:
+            sys.stderr = target
+        logging.getLogger().handlers.clear()
+        handler = logging.StreamHandler(sys.stdout)
+        handler.setFormatter(
+            logging.Formatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s")
+        )
+        logging.getLogger().addHandler(handler)
     elif hasattr(sys.stdout, "reconfigure"):
         try:
             sys.stdout.reconfigure(encoding="utf-8", errors="replace")

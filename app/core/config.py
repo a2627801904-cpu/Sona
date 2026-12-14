@@ -13,9 +13,7 @@ import yaml
 from dotenv import load_dotenv
 
 from app.core.glossary import CompiledPreset, compile_preset
-from app.core.paths import APP_ROOT, RESOURCE_ROOT, static_dir, vad_model_path
-
-PROJECT_ROOT = APP_ROOT
+from app.core.paths import APP_ROOT, PROJECT_ROOT, static_dir, vad_model_path
 
 # 环境变量 -> 配置路径
 ENV_OVERRIDES: dict[str, tuple[str, ...]] = {
@@ -78,11 +76,6 @@ class Config:
         path = Path(value)
         if path.is_absolute():
             return path
-        if path.parts and path.parts[0] == "app":
-            # bundled read-only resource (static assets, VAD model)
-            candidate = RESOURCE_ROOT / path
-            if candidate.exists():
-                return candidate
         return PROJECT_ROOT / path
 
     def asr_mode(self, name: str | None = None) -> Section:
@@ -216,8 +209,7 @@ class PresetManager:
         """Atomically write a preset and hot-reload the in-memory cache.
 
         Keeps every other metadata field of an existing preset untouched.
-        Works in dev and frozen builds alike: ``self.dir`` is always the
-        user-editable presets/ next to the exe (APP_ROOT), never _MEIPASS.
+        ``self.dir`` always resolves to the local ``presets/`` folder.
         """
         if not self.SAFE_NAME.match(name):
             raise ValueError(f"非法预设名: {name!r}（仅允许字母/数字/下划线/短横线）")

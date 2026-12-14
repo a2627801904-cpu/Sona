@@ -1,25 +1,25 @@
-# 第三方引擎与模型（体积大、可重新下载）
-vendor/
-*.zip
-
-# 本地模型与权重
-models/
+# 推理引擎与模型权重（体积大，保留 .gitkeep 空目录）
+models/*
+!models/.gitkeep
+vendor/*
+!vendor/.gitkeep
 *.gguf
 *.onnx
+*.zip
 
-# 运行期产物
+# 运行期产物与本地偏好
 logs/
 *.log
 tmp/
 .cache/
 ui_state.json
 
-# 测试音频与临时音频
+# 测试音频与临时文件
 tests/assets/
 *.tmp
 *.part
 
-# Python
+# Python / 虚拟环境 / 旧构建残余
 .venv/
 __pycache__/
 *.py[cod]
@@ -27,15 +27,17 @@ __pycache__/
 .pytest_cache/
 build/
 dist/
+*.spec
 
-# 本地密钥与实际配置
+# 本地密钥与实际配置（由 install.bat / start.bat 自动生成）
 .env
 config.yaml
 
-# 编辑器
+# 编辑器与内部工具缓存
 .vscode/
 .idea/
+.box-agent/
+.box-agent-scratch/
 
-# 已废弃受保护死目录
+# 历史废弃目录
 android/
-

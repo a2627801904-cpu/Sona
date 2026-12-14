@@ -982,9 +982,9 @@ class SubtitleOverlay(QWidget):
 
     @staticmethod
     def _mode_short_label(mode_key: str) -> str:
-        mapping = {"ja": "JA", "en": "EN", "ja_cohere": "JA+", "mixed": "MIX"}
+        mapping = {"jp": "JP", "en": "EN", "mix": "MIX"}
         key = str(mode_key or "").strip().lower()
-        return mapping.get(key, key.upper()[:4] or "AUTO")
+        return mapping.get(key, key.upper()[:4] or "MIX")
 
     def _cycle_mode(self) -> None:
         if self._switching:

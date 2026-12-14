@@ -242,17 +242,16 @@ def _loop_worker(
 
 
 def app_icon() -> QIcon | None:
-    """Load assets/app_icon.ico when available (dev repo or bundled)."""
+    """Load assets/app_icon.ico when available."""
     from PySide6.QtGui import QIcon
 
-    from app.core.paths import APP_ROOT, RESOURCE_ROOT
+    from app.core.paths import PROJECT_ROOT
 
-    for root in (APP_ROOT, RESOURCE_ROOT):
-        candidate = root / "assets" / "app_icon.ico"
-        if candidate.exists():
-            icon = QIcon(str(candidate))
-            if not icon.isNull():
-                return icon
+    candidate = PROJECT_ROOT / "assets" / "app_icon.ico"
+    if candidate.exists():
+        icon = QIcon(str(candidate))
+        if not icon.isNull():
+            return icon
     return None
 
 

@@ -17,17 +17,13 @@ log = logging.getLogger("livesub.tray")
 
 
 def make_icon() -> QIcon:
-    from PySide6.QtCore import QSize
+    from app.core.paths import PROJECT_ROOT
 
-    from app.core.paths import APP_ROOT, RESOURCE_ROOT
-
-    for root in (APP_ROOT, RESOURCE_ROOT):
-        candidate = root / "assets" / "app_icon.ico"
-        if candidate.exists():
-            icon = QIcon(str(candidate))
-            sizes = icon.availableSizes()
-            if not icon.isNull() and sizes:
-                return icon
+    candidate = PROJECT_ROOT / "assets" / "app_icon.ico"
+    if candidate.exists():
+        icon = QIcon(str(candidate))
+        if not icon.isNull() and icon.availableSizes():
+            return icon
     return _draw_icon()
 
 
