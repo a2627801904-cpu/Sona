@@ -42,6 +42,7 @@ from pydantic import BaseModel
 
 from app.audio.capture import list_loopback_devices
 from app.core.config import Config, PresetManager
+from app.core.glossary import merge_quick_term
 from app.core.paths import static_dir
 from app.core.pipeline import LivePipeline
 from app.core.process_manager import (
@@ -394,6 +395,14 @@ class PresetSaveRequest(BaseModel):
     # values may be str or list[str] (aliases); kept permissive for back-compat
     glossary: list[dict[str, Any]] = []
     asr_keywords: list[str] = []
+
+
+class QuickAddTermRequest(BaseModel):
+    preset: str | None = None
+    source: str
+    target: str
+    alias: str | None = None
+    asr_keyword: str | None = None
 
 
 class VadRequest(BaseModel):
@@ -759,6 +768,51 @@ def create_app(ctx: AppContext) -> FastAPI:
         except RuntimeError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
+    @app.get("/api/preset/{name}")
+    async def get_preset(
+        name: str, _: None = Depends(require_auth)
+    ) -> dict[str, Any]:
+        if not ctx.presets.exists(name):
+            raise HTTPException(status_code=404, detail=f"unknown preset: {name}")
+        p = ctx.presets.get(name)
+        return {
+            "name": p["name"],
+            "label": p["label"],
+            "glossary": list(p["glossary"]),
+            "asr_keywords": list(p["asr_keywords"]),
+            "lint": ctx.presets.lint(name),
+        }
+
+    @app.post("/api/preset/quick_add")
+    async def quick_add_term(
+        body: QuickAddTermRequest, _: None = Depends(require_auth)
+    ) -> dict[str, Any]:
+        preset_name = (body.preset or _active_preset(ctx)).strip()
+        if not preset_name or not ctx.presets.exists(preset_name):
+            raise HTTPException(status_code=400, detail=f"unknown preset: {preset_name}")
+        cur = ctx.presets.get(preset_name)
+        try:
+            glossary, keywords = merge_quick_term(
+                list(cur["glossary"]),
+                list(cur["asr_keywords"]),
+                body.source,
+                body.target,
+                alias=body.alias,
+                asr_keyword=body.asr_keyword,
+            )
+            ctx.presets.save(preset_name, glossary, keywords)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail=f"写入失败: {exc}") from exc
+        status = await ctx.broadcast_status()
+        return {
+            "ok": True,
+            "preset": preset_name,
+            "lint": ctx.presets.lint(preset_name),
+            **status,
+        }
+
     @app.post("/api/preset/save")
     async def save_preset(
         body: PresetSaveRequest, _: None = Depends(require_auth)
@@ -771,7 +825,7 @@ def create_app(ctx: AppContext) -> FastAPI:
         except OSError as exc:
             raise HTTPException(status_code=500, detail=f"写入失败: {exc}") from exc
         status = await ctx.broadcast_status()
-        return {"ok": True, **status}
+        return {"ok": True, "lint": ctx.presets.lint(body.name), **status}
 
     @app.post("/api/vad")
     async def set_vad(body: VadRequest, _: None = Depends(require_auth)) -> dict[str, Any]:

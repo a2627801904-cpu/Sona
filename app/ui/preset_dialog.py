@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.core.config import PresetManager
-from app.core.glossary import lint_preset
+from app.core.glossary import lint_preset, merge_quick_term
 from app.ui.theme import dialog_qss
 
 _ALIAS_SPLIT = re.compile(r"[,，]")
@@ -323,4 +323,146 @@ class PresetEditorDialog(QDialog):
             QMessageBox.warning(self, "保存失败", str(exc))
             return
         self.saved.emit(name)
+        self.accept()
+
+
+class QuickTermDialog(QDialog):
+    """Lightweight 3-second term / alias quick-add modal launched from the HUD."""
+
+    saved = Signal(str)
+
+    def __init__(
+        self,
+        presets: PresetManager,
+        preset_name: str,
+        latest_source: str = "",
+        latest_translation: str = "",
+        parent: Any = None,
+    ) -> None:
+        super().__init__(parent)
+        self.presets = presets
+        self.preset_name = preset_name
+        self.setWindowTitle("快速添加术语")
+        self.setStyleSheet(dialog_qss())
+        self.setMinimumWidth(440)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 14, 16, 14)
+        root.setSpacing(9)
+
+        label_text = preset_name
+        if presets.exists(preset_name):
+            label_text = presets.get(preset_name).get("label") or preset_name
+        head = QHBoxLayout()
+        head.addWidget(QLabel("目标预设", self))
+        badge = QLabel(str(label_text), self)
+        badge.setObjectName("badge")
+        head.addWidget(badge)
+        head.addStretch(1)
+        root.addLayout(head)
+
+        if latest_source or latest_translation:
+            preview_lines = []
+            if latest_source:
+                preview_lines.append(f"原文：{latest_source}")
+            if latest_translation:
+                preview_lines.append(f"译文：{latest_translation}")
+            preview = QLabel("\n".join(preview_lines), self)
+            preview.setObjectName("previewCard")
+            preview.setWordWrap(True)
+            preview.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            root.addWidget(preview)
+
+        root.addWidget(QLabel("规范原文（source，必填）", self))
+        self.source_input = QLineEdit(self)
+        self.source_input.setPlaceholderText("例如：Cartethyia 或 吟霖")
+        self.source_input.textChanged.connect(self._refresh_lint)
+        root.addWidget(self.source_input)
+
+        root.addWidget(QLabel("中文译文（target，必填）", self))
+        self.target_input = QLineEdit(self)
+        self.target_input.setPlaceholderText("例如：卡提希娅 或 吟霖")
+        self.target_input.textChanged.connect(self._refresh_lint)
+        root.addWidget(self.target_input)
+
+        root.addWidget(QLabel("ASR 错听别名（可选，逗号分隔，供 Cohere 纠错）", self))
+        self.alias_input = QLineEdit(self)
+        self.alias_input.setPlaceholderText("例如：Cartesia, Kartethyia")
+        self.alias_input.textChanged.connect(self._refresh_lint)
+        root.addWidget(self.alias_input)
+
+        root.addWidget(QLabel("Haas 日语读音（可选，格式 写法=读音）", self))
+        self.keyword_input = QLineEdit(self)
+        self.keyword_input.setPlaceholderText("例如：吟霖=いんりん")
+        self.keyword_input.textChanged.connect(self._refresh_lint)
+        root.addWidget(self.keyword_input)
+
+        self.lint_label = QLabel("输入原文与译文后按回车或点击保存即可热生效", self)
+        self.lint_label.setObjectName("lintBar")
+        self.lint_label.setProperty("ok", "true")
+        self.lint_label.setWordWrap(True)
+        root.addWidget(self.lint_label)
+
+        bottom = QHBoxLayout()
+        bottom.addStretch(1)
+        cancel = QPushButton("取消", self)
+        cancel.clicked.connect(self.reject)
+        bottom.addWidget(cancel)
+        self.save_btn = QPushButton("保存并生效", self)
+        self.save_btn.setObjectName("primary")
+        self.save_btn.setDefault(True)
+        self.save_btn.clicked.connect(self._save)
+        bottom.addWidget(self.save_btn)
+        root.addLayout(bottom)
+
+    def _refresh_lint(self) -> None:
+        src = self.source_input.text().strip()
+        dst = self.target_input.text().strip()
+        if not src or not dst:
+            self.lint_label.setText("输入原文与译文后即可保存热生效")
+            self.lint_label.setProperty("ok", "true")
+        else:
+            aliases = [
+                a.strip()
+                for a in _ALIAS_SPLIT.split(self.alias_input.text())
+                if a.strip()
+            ]
+            kw = self.keyword_input.text().strip()
+            issues = lint_preset(
+                [{"source": src, "target": dst, "aliases": aliases}],
+                [kw] if kw else [],
+            )
+            if issues:
+                self.lint_label.setText(f"⚠ {issues[0].message}")
+                self.lint_label.setProperty("ok", "false")
+            else:
+                self.lint_label.setText("✓ 校验通过，保存后下一句立即生效")
+                self.lint_label.setProperty("ok", "true")
+        self.lint_label.style().unpolish(self.lint_label)
+        self.lint_label.style().polish(self.lint_label)
+
+    def _save(self) -> None:
+        src = self.source_input.text().strip()
+        dst = self.target_input.text().strip()
+        if not src or not dst:
+            QMessageBox.warning(self, "信息不完整", "请填写规范原文和中文译文")
+            return
+        if not self.presets.exists(self.preset_name):
+            QMessageBox.warning(self, "预设不存在", f"未知预设：{self.preset_name}")
+            return
+        cur = self.presets.get(self.preset_name)
+        glossary, keywords = merge_quick_term(
+            list(cur["glossary"]),
+            list(cur["asr_keywords"]),
+            src,
+            dst,
+            alias=self.alias_input.text(),
+            asr_keyword=self.keyword_input.text(),
+        )
+        try:
+            self.presets.save(self.preset_name, glossary, keywords)
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "保存失败", str(exc))
+            return
+        self.saved.emit(self.preset_name)
         self.accept()

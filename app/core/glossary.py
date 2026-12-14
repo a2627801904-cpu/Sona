@@ -268,3 +268,66 @@ def compile_preset(raw: dict[str, Any]) -> CompiledPreset:
         term_rules=tuple(term_rules),
         lint_issues=issues,
     )
+
+
+_ALIAS_SPLIT_RE = re.compile(r"[,，]")
+
+
+def merge_quick_term(
+    glossary: list[dict[str, Any]],
+    asr_keywords: list[str],
+    source: str,
+    target: str,
+    alias: str | None = None,
+    asr_keyword: str | None = None,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Merge or append one terminology rule (+ optional aliases & Haas keyword)."""
+    src = source.strip()
+    dst = target.strip()
+    if not src or not dst:
+        raise ValueError("原文术语和中文译文均不能为空")
+
+    new_aliases = [
+        a.strip()
+        for a in _ALIAS_SPLIT_RE.split(alias or "")
+        if a.strip() and a.strip() != src
+    ]
+
+    out_glossary: list[dict[str, Any]] = []
+    merged = False
+    src_key = src.lower() if src.isascii() else src
+    for item in glossary:
+        cur_src = str(item.get("source", "")).strip()
+        cur_dst = str(item.get("target", "")).strip()
+        cur_aliases = [str(a).strip() for a in (item.get("aliases") or []) if str(a).strip()]
+        cur_key = cur_src.lower() if cur_src.isascii() else cur_src
+        if not merged and cur_key == src_key:
+            merged = True
+            seen = {a.lower() if a.isascii() else a for a in cur_aliases}
+            for a in new_aliases:
+                ak = a.lower() if a.isascii() else a
+                if ak not in seen:
+                    cur_aliases.append(a)
+                    seen.add(ak)
+            entry: dict[str, Any] = {"source": cur_src, "target": dst}
+            if cur_aliases:
+                entry["aliases"] = cur_aliases
+            out_glossary.append(entry)
+        else:
+            entry = {"source": cur_src, "target": cur_dst}
+            if cur_aliases:
+                entry["aliases"] = cur_aliases
+            out_glossary.append(entry)
+
+    if not merged:
+        entry = {"source": src, "target": dst}
+        if new_aliases:
+            entry["aliases"] = new_aliases
+        out_glossary.append(entry)
+
+    out_keywords = [str(k).strip() for k in asr_keywords if str(k).strip()]
+    kw = (asr_keyword or "").strip()
+    if kw and kw not in out_keywords:
+        out_keywords.append(kw)
+
+    return out_glossary, out_keywords

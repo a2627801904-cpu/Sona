@@ -239,9 +239,11 @@ def main() -> int:
     enter = QEnterEvent(QPointF(10, 10), QPointF(10, 10), QPointF(210, 210))
     overlay.enterEvent(enter)
     app.processEvents()
-    check("hover shows single tiny gear (≤24px)",
-          overlay.settings_button.isVisible() and overlay.settings_button.width() <= 24,
-          f"w={overlay.settings_button.width()}")
+    check("hover shows micro-dock and tiny gear (≤24px)",
+          overlay.hover_dock.isVisible()
+          and overlay.settings_button.isVisible()
+          and overlay.settings_button.width() <= 24,
+          f"dock={overlay.hover_dock.isVisible()} w={overlay.settings_button.width()}")
 
     overlay.apply_status(status("ready", "ja"))
     overlay._toggle_popover()  # combos live in the popover now
@@ -407,6 +409,21 @@ def main() -> int:
               not pm.exists("t2") and not (pdir / "t2.yaml").exists())
         dlg2.close()
         dlg.close()
+
+        # QuickTermDialog merges new term + alias and hot-reloads
+        from app.ui.preset_dialog import QuickTermDialog
+        qt = QuickTermDialog(pm, "t", latest_source="Cartesia", latest_translation="卡提", parent=overlay)
+        qt.source_input.setText("Cartethyia")
+        qt.target_input.setText("卡提希娅")
+        qt.alias_input.setText("Cartesia, Kartethyia")
+        qt._save()
+        app.processEvents()
+        qt.close()
+        g_after = pm.get("t")["glossary"]
+        check(
+            "quick term dialog adds & hot-reloads",
+            any(x["source"] == "Cartethyia" and x["aliases"] == ["Cartesia", "Kartethyia"] for x in g_after),
+        )
 
     # ---------------------------------------------------------- click-through
     hwnd = int(overlay.winId())

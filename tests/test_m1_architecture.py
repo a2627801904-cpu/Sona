@@ -380,3 +380,58 @@ def test_file_capture_flushes_tail_and_rejects_non_pcm16(config, tmp_path):
     cap24 = FileCapture(config, wav24, q24)
     with pytest.raises(ValueError, match="16-bit PCM WAV"):
         cap24._run()
+
+
+# ------------------------------------------------ 9: M3 Preset Read & Quick-Add
+
+
+async def test_api_preset_get_and_quick_add_merge(app, ctx, tmp_path):
+    pm = PresetManager(tmp_path)
+    pm.save(
+        "demo",
+        [{"source": "Cartethyia", "target": "卡提希娅", "aliases": ["Cartesia"]}],
+        ["吟霖=いんりん"],
+        label="Demo",
+    )
+    ctx.presets = pm
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        r404 = await client.get("/api/preset/nonexistent")
+        assert r404.status_code == 404
+
+        r_get = await client.get("/api/preset/demo")
+        assert r_get.status_code == 200
+        body = r_get.json()
+        assert body["name"] == "demo"
+        assert len(body["glossary"]) == 1
+        assert len(body["lint"]) == 1  # orphan 吟霖=いんりん
+
+        # Merge new alias into existing source + add Haas keyword
+        r_merge = await client.post(
+            "/api/preset/quick_add",
+            json={
+                "preset": "demo",
+                "source": "Cartethyia",
+                "target": "卡提希娅",
+                "alias": "Kartethyia, Cartesia",
+                "asr_keyword": "吟霖=いんりん",
+            },
+        )
+        assert r_merge.status_code == 200
+        assert r_merge.json()["ok"] is True
+        aliases = pm.get("demo")["glossary"][0]["aliases"]
+        assert aliases == ["Cartesia", "Kartethyia"]
+
+        # Append brand-new term
+        r_new = await client.post(
+            "/api/preset/quick_add",
+            json={
+                "preset": "demo",
+                "source": "吟霖",
+                "target": "吟霖",
+                "alias": "",
+            },
+        )
+        assert r_new.status_code == 200
+        assert r_new.json()["lint"] == []  # orphan resolved!
+        assert len(pm.get("demo")["glossary"]) == 2

@@ -5,7 +5,7 @@
  * or cached (P2-7: no stale downloads, no credentials in CacheStorage).
  */
 
-const CACHE = "livesub-hub-v4";
+const CACHE = "livesub-hub-v5";
 const SHELL = [
   "/",
   "/static/style.css",
@@ -52,8 +52,6 @@ self.addEventListener("fetch", (event) => {
   }
   event.respondWith(
     (async () => {
-      const cached = await caches.match(request);
-      if (cached) return cached;
       try {
         const response = await fetch(request);
         if (response.ok && response.type === "basic") {
@@ -62,6 +60,8 @@ self.addEventListener("fetch", (event) => {
         }
         return response;
       } catch (error) {
+        const cached = await caches.match(request);
+        if (cached) return cached;
         const fallback = await caches.match("/");
         if (fallback) return fallback;
         throw error;

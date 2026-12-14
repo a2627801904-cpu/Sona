@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#090A0C" />
+  <meta name="theme-color" content="#0B0D11" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -18,7 +18,11 @@
   <!-- 全局状态头：项目名 + 在线点 + 紧凑操作 -->
   <header class="topbar">
     <div class="brand">LiveSub-Hub</div>
-    <div class="conn"><span id="conn-dot" class="dot"></span><span id="conn-text">连接中</span></div>
+    <div class="conn">
+      <span id="conn-dot" class="dot"></span>
+      <span id="conn-text">连接中</span>
+      <button id="btn-reconnect" class="text-btn reconnect-btn hidden" type="button">重连</button>
+    </div>
   </header>
 
   <div id="banner" class="banner hidden"></div>
@@ -165,6 +169,30 @@
       <div class="modal-actions">
         <button id="auth-cancel" class="text-btn" type="button">取消</button>
         <button id="auth-ok" class="primary-btn" type="button">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 快速添加术语模态框 -->
+  <div id="term-modal" class="modal-mask hidden" role="dialog" aria-modal="true" aria-label="快速添加术语">
+    <div class="modal wide">
+      <div class="modal-title">
+        <span>快速添加术语</span>
+        <span id="term-preset-label" class="term-badge"></span>
+      </div>
+      <div id="term-preview" class="term-preview hidden"></div>
+      <label class="field-label" for="term-source">规范原文（source，必填）</label>
+      <input id="term-source" class="input" placeholder="例如：Cartethyia 或 吟霖" />
+      <label class="field-label" for="term-target">中文译文（target，必填）</label>
+      <input id="term-target" class="input" placeholder="例如：卡提希娅 或 吟霖" />
+      <label class="field-label" for="term-alias">ASR 错听别名（可选，逗号分隔）</label>
+      <input id="term-alias" class="input" placeholder="例如：Cartesia, Kartethyia" />
+      <label class="field-label" for="term-keyword">Haas 日语读音（可选，写法=读音）</label>
+      <input id="term-keyword" class="input" placeholder="例如：吟霖=いんりん" />
+      <div id="term-lint" class="lint-note hidden"></div>
+      <div class="modal-actions">
+        <button id="term-cancel" class="text-btn" type="button">取消</button>
+        <button id="term-ok" class="primary-btn" type="button">保存并生效</button>
       </div>
     </div>
   </div>

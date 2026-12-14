@@ -68,6 +68,7 @@ from app.ui.theme import (
     SUB_SRC_DRAFT,
     SUB_SRC_FINAL,
     WARN,
+    dock_qss,
     make_subtitle_font,
     popover_qss,
     status_dot_style,
@@ -592,29 +593,64 @@ class SubtitleOverlay(QWidget):
         self._switching = False
         self._qr_dialog: Any = None
         self._editor_dialog: Any = None
+        self._quick_term_dialog: Any = None
         self._partial_revs: dict[Any, int] = {}
+        self._last_ready_mode: str = ""
+        self._was_switching: bool = False
+        self._last_error_sig: str = ""
 
         self.canvas = SubtitleCanvas(self)
         self.popover = SettingsPopover(self)
         self._build_popover(modes, presets, devices)
         self.toast = Toast()
 
-        # YouTube-CC minimal: no capsule bar. A single tiny ⚙ floats at the
-        # top-right on hover; every control lives in the settings popover.
-        self.settings_button = QPushButton("⚙", self)
+        # Zero-clutter live HUD: 100% invisible when idle; on hover a slim
+        # Micro-Dock reveals top-right with instant actions + the 24px ⚙ gear.
+        self.hover_dock = QFrame(self)
+        self.hover_dock.setObjectName("hoverDock")
+        self.hover_dock.setStyleSheet(dock_qss())
+        dock_layout = QHBoxLayout(self.hover_dock)
+        dock_layout.setContentsMargins(7, 3, 5, 3)
+        dock_layout.setSpacing(4)
+
+        self.dock_status_dot = QLabel("", self.hover_dock)
+        self.dock_status_dot.setObjectName("dockStatusDot")
+        self.dock_status_dot.setFixedSize(8, 8)
+        self.dock_status_dot.setStyleSheet(status_dot_style(WARN))
+        dock_layout.addWidget(self.dock_status_dot)
+
+        self.dock_pause_btn = QPushButton("❚❚", self.hover_dock)
+        self.dock_pause_btn.setToolTip("暂停/恢复监听 (Ctrl+Alt+P)")
+        self.dock_pause_btn.clicked.connect(self._toggle_pause)
+        dock_layout.addWidget(self.dock_pause_btn)
+
+        self.dock_copy_btn = QPushButton("复制", self.hover_dock)
+        self.dock_copy_btn.setToolTip("复制最新一句字幕")
+        self.dock_copy_btn.clicked.connect(self._copy_latest_subtitle)
+        dock_layout.addWidget(self.dock_copy_btn)
+
+        self.dock_term_btn = QPushButton("+词", self.hover_dock)
+        self.dock_term_btn.setToolTip("快速将错词加入当前术语表")
+        self.dock_term_btn.clicked.connect(self._open_quick_term)
+        dock_layout.addWidget(self.dock_term_btn)
+
+        self.dock_lock_btn = QPushButton("穿透", self.hover_dock)
+        self.dock_lock_btn.setCheckable(True)
+        self.dock_lock_btn.setToolTip("开启鼠标穿透 (Ctrl+Alt+T)")
+        self.dock_lock_btn.clicked.connect(self.toggle_click_through)
+        dock_layout.addWidget(self.dock_lock_btn)
+
+        self.settings_button = QPushButton("⚙", self.hover_dock)
         self.settings_button.setObjectName("gear")
         self.settings_button.setFixedSize(24, 24)
         self.settings_button.setToolTip("设置")
-        self.settings_button.setStyleSheet(
-            "QPushButton#gear{background:rgba(16,18,22,160);color:#C7CDD4;"
-            "border:1px solid rgba(255,255,255,26);border-radius:12px;"
-            "font-size:13px;padding:0;}"
-            "QPushButton#gear:hover{background:rgba(30,34,40,220);color:#fff;}"
-        )
         self.settings_button.clicked.connect(self._toggle_popover)
-        self.settings_button.hide()
+        dock_layout.addWidget(self.settings_button)
+
+        self.hover_dock.adjustSize()
+        self.hover_dock.hide()
         # compatibility alias: older tests/tray code referenced the toolbar
-        self.toolbar = self.settings_button
+        self.toolbar = self.hover_dock
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -846,6 +882,52 @@ class SubtitleOverlay(QWidget):
         self.popover.hide()
         self.pair_requested.emit()
 
+    def _copy_latest_subtitle(self) -> None:
+        if not self._entries:
+            self.toast.show_text("当前没有可复制的字幕", self, 1400)
+            return
+        last = self._entries[-1]
+        parts = [p for p in (last.get("source", "").strip(), last.get("translation", "").strip()) if p]
+        if not parts:
+            self.toast.show_text("当前没有可复制的字幕", self, 1400)
+            return
+        from PySide6.QtGui import QGuiApplication
+
+        QGuiApplication.clipboard().setText("\n".join(parts))
+        self.toast.show_text("已复制当前字幕", self, 1400)
+
+    def _open_quick_term(self) -> None:
+        presets = getattr(self.controller.ctx, "presets", None)
+        if presets is None:
+            self.toast.show_text("当前环境不支持编辑术语", self, 1600)
+            return
+        from app.ui.preset_dialog import QuickTermDialog
+
+        current = self.preset_combo.currentData() or (presets.names()[0] if presets.names() else "")
+        if not current:
+            self.toast.show_text("没有可用预设", self, 1600)
+            return
+        last = self._entries[-1] if self._entries else {}
+        dialog = QuickTermDialog(
+            presets,
+            current,
+            latest_source=str(last.get("source", "")),
+            latest_translation=str(last.get("translation", "")),
+            parent=self,
+        )
+        self._quick_term_dialog = dialog
+        dialog.saved.connect(self._on_preset_saved)
+        try:
+            dialog.exec()
+        finally:
+            self._quick_term_dialog = None
+            self._schedule_hover_check()
+
+    def _position_dock(self) -> None:
+        self.hover_dock.adjustSize()
+        x = max(6, self.width() - self.hover_dock.width() - 8)
+        self.hover_dock.move(x, 6)
+
     def _open_preset_editor(self) -> None:
         from app.ui.preset_dialog import PresetEditorDialog
 
@@ -900,7 +982,7 @@ class SubtitleOverlay(QWidget):
 
     def resizeEvent(self, event: Any) -> None:
         super().resizeEvent(event)
-        self.settings_button.move(self.width() - 30, 6)
+        self._position_dock()
         # 宽度变化（手动拉宽）→ 换行数变化 → 高度重新贴合
         if getattr(self, "_resize_mode", None) in ("right", "corner"):
             QTimer.singleShot(0, self._fit_height)
@@ -1108,7 +1190,9 @@ class SubtitleOverlay(QWidget):
             self.streaming_check.blockSignals(False)
 
         self.pause_button.setText("恢复监听" if self._paused else "暂停监听")
+        self.dock_pause_btn.setText("▶" if self._paused else "❚❚")
         self.click_button.setText("退出穿透" if self._click_through else "鼠标穿透")
+        self.dock_lock_btn.setChecked(self._click_through)
 
         # 唯一允许的画布小字：引擎加载期间一行「加载中...」；
         # 就绪/出错/暂停等一律不画（错误细节收进 ⚙ 面板 tooltip）。
@@ -1129,28 +1213,64 @@ class SubtitleOverlay(QWidget):
         if not ready:
             self.wake()
 
-        # Header status readout
-        mode_label = self.mode_combo.currentText() or str(status.get("asr_mode", ""))
+        # Header & hover dock status readout
+        mode_key = str(status.get("asr_mode", ""))
+        mode_label = self.mode_combo.currentText() or mode_key
         if asr_state == "error":
             self.status_dot.setStyleSheet(status_dot_style(ERR))
+            self.dock_status_dot.setStyleSheet(status_dot_style(ERR))
+            self.dock_status_dot.setToolTip(f"识别异常：{status.get('asr_error', '')}")
             self.status_title.setText(f"识别异常 · {mode_label}")
             self.retry_button.show()
+            err_sig = f"asr:{status.get('asr_error', '')}"
+            if err_sig != self._last_error_sig:
+                self._last_error_sig = err_sig
+                if self.isVisible():
+                    self.toast.show_text("识别引擎异常，悬停点击 ⚙ → 重试 可恢复", self, 2800)
         elif not status.get("mt_ready"):
-            self.status_dot.setStyleSheet(status_dot_style(WARN if asr_state != "error" else ERR))
-            self.status_title.setText("翻译加载中…" if asr_state != "error" else "引擎异常")
+            dot_c = ERR if status.get("mt_error") else WARN
+            self.status_dot.setStyleSheet(status_dot_style(dot_c))
+            self.dock_status_dot.setStyleSheet(status_dot_style(dot_c))
+            self.dock_status_dot.setToolTip(status.get("mt_error") or "翻译引擎加载中")
+            self.status_title.setText("翻译异常" if status.get("mt_error") else "翻译加载中…")
             self.retry_button.setVisible(bool(status.get("mt_error")))
+            if status.get("mt_error"):
+                err_sig = f"mt:{status.get('mt_error')}"
+                if err_sig != self._last_error_sig:
+                    self._last_error_sig = err_sig
+                    if self.isVisible():
+                        self.toast.show_text("翻译引擎异常，等待自愈或点击重试", self, 2800)
         elif self._switching or asr_state in {"starting", "stopped"}:
             self.status_dot.setStyleSheet(status_dot_style(WARN))
+            self.dock_status_dot.setStyleSheet(status_dot_style(WARN))
+            self.dock_status_dot.setToolTip("模型加载/切换中")
             self.status_title.setText(f"切换中 · {mode_label}" if self._switching else "引擎启动中…")
             self.retry_button.hide()
+            self._was_switching = True
         elif self._paused:
             self.status_dot.setStyleSheet(status_dot_style(WARN))
+            self.dock_status_dot.setStyleSheet(status_dot_style(WARN))
+            self.dock_status_dot.setToolTip("监听已暂停")
             self.status_title.setText(f"已暂停 · {mode_label}")
             self.retry_button.hide()
         else:
             self.status_dot.setStyleSheet(status_dot_style(OK))
+            self.dock_status_dot.setStyleSheet(status_dot_style(OK))
+            self.dock_status_dot.setToolTip(f"就绪 · {mode_label}")
             self.status_title.setText(f"就绪 · {mode_label}")
             self.retry_button.hide()
+            self._last_error_sig = ""
+            if (
+                self._last_ready_mode
+                and mode_key
+                and mode_key != self._last_ready_mode
+                and not self._was_switching
+                and self.isVisible()
+            ):
+                self.toast.show_text(f"已秒切至 {mode_label}", self, 1500)
+            if mode_key:
+                self._last_ready_mode = mode_key
+            self._was_switching = False
 
         lat = pipeline.get("latency") or {}
         last = lat.get("last")
@@ -1252,6 +1372,8 @@ class SubtitleOverlay(QWidget):
             return True
         if self._editor_dialog is not None and self._editor_dialog.isVisible():
             return True
+        if self._quick_term_dialog is not None and self._quick_term_dialog.isVisible():
+            return True
         for slider in self._sliders():
             if slider.isSliderDown():
                 return True
@@ -1269,7 +1391,7 @@ class SubtitleOverlay(QWidget):
         """Debounce fired: re-verify interaction state before collapsing."""
         if self._click_through:
             self._hover = False
-            self.settings_button.hide()
+            self.hover_dock.hide()
             self.update()
             return
         if self.is_interacting():
@@ -1277,7 +1399,7 @@ class SubtitleOverlay(QWidget):
             self._schedule_hover_check()
             return
         self._hover = False
-        self.settings_button.hide()
+        self.hover_dock.hide()
         self.update()
 
     # ------------------------------------------------------------- behaviour
@@ -1348,10 +1470,11 @@ class SubtitleOverlay(QWidget):
 
         self.click_button.setChecked(enabled)
         self.click_button.setText("退出穿透" if enabled else "鼠标穿透")
+        self.dock_lock_btn.setChecked(enabled)
         self.state.set("click_through", enabled)
         if enabled:
             self.popover.hide()
-            self.settings_button.hide()
+            self.hover_dock.hide()
             self._hover = False
             self._leave_timer.stop()
             self.update()
@@ -1436,9 +1559,9 @@ class SubtitleOverlay(QWidget):
             return
         self._leave_timer.stop()
         self._hover = True
-        self.settings_button.move(self.width() - 30, 6)
-        self.settings_button.show()
-        self.settings_button.raise_()
+        self._position_dock()
+        self.hover_dock.show()
+        self.hover_dock.raise_()
         self.wake()
         self.update()
         super().enterEvent(event)
@@ -1558,6 +1681,9 @@ class SubtitleOverlay(QWidget):
     def closeEvent(self, event: Any) -> None:
         self._save_geometry()
         self.hotkeys.unregister_all()
+        self.canvas._anim_timer.stop()
+        if self._quick_term_dialog is not None:
+            self._quick_term_dialog.close()
         self.popover.hide()
         self.toast.hide()
         event.accept()
@@ -1566,6 +1692,8 @@ class SubtitleOverlay(QWidget):
     def shutdown(self) -> None:
         self.hotkeys.unregister_all()
         self.canvas._anim_timer.stop()
+        if self._quick_term_dialog is not None:
+            self._quick_term_dialog.close()
         self.popover.hide()
         self.popover.close()
         self.toast.close()

@@ -108,14 +108,16 @@ function byId(id) {
 class FakeWebSocket {
   constructor(url) {
     this.url = url;
+    this.readyState = 1;
     this.onopen = null;
     this.onmessage = null;
     this.onclose = null;
     this.onerror = null;
+    this.sent = [];
     wsInstances.push(this);
   }
   close() {}
-  send() {}
+  send(d) { this.sent.push(d); }
 }
 
 // fetch stub: programmable responses
@@ -371,6 +373,7 @@ const swSandbox = {
     match: async () => undefined,
     delete: async () => true,
   },
+  fetch: async () => ({ ok: false, type: "basic", clone() { return this; } }),
   URL,
   console,
 };
@@ -404,6 +407,66 @@ check("css has no box-shadow glow", !/box-shadow/.test(css));
 const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}]/u;
 check("html has no emoji", !emojiRe.test(html));
 check("html uses inline SVG icons", (html.match(/<svg/g) || []).length >= 10);
+check("no setInterval in app.js", !/\bsetInterval\s*\(/.test(appJs));
+check("sw cache bumped to v5", swJs.includes("livesub-hub-v5"));
+
+// ------------------------------------------------------- M3 features
+// WS heartbeat ping/pong & reconnect button
+check("btn-reconnect bound", typeof byId("btn-reconnect").onclick === "function");
+ws.onopen();
+const pingTimer = [...timers].reverse().find((t) => t.ms === 20000);
+check("ws heartbeat timer scheduled", !!pingTimer);
+if (pingTimer) pingTimer.fn();
+check("ws heartbeat sends ping", ws.sent.some((s) => String(s).includes('"ping"')));
+dispatch({ type: "pong" });
+
+// Instant same-model switch skips 20s banner
+let instantCalls = [];
+fetchHandler = async (url, opts) => {
+  instantCalls.push({ url, body: opts?.body });
+  return {
+    ok: true, status: 200,
+    json: async () => ({
+      ...statusMsg("BBB", { asr_mode: "mixed", mode_models: { ja: "haas", en: "cohere", mixed: "cohere" } }),
+      ok: true, switching: false, instant: true,
+    }),
+    statusText: "OK",
+  };
+};
+dispatch(statusMsg("BBB", {
+  asr_mode: "en",
+  modes: ["ja", "en", "mixed"],
+  mode_models: { ja: "haas", en: "cohere", mixed: "cohere" },
+}));
+byId("banner").className = "banner hidden";
+const mixedChip = byId("modes").children.find((c) => c.textContent === "mixed");
+mixedChip.onclick();
+await new Promise((r) => setImmediate(r));
+await new Promise((r) => setImmediate(r));
+check(
+  "instant same-model switch skips 20s banner and shows toast",
+  byId("banner").classList.contains("hidden")
+    && byId("toast").textContent.includes("已秒切")
+    && instantCalls.some((c) => String(c.body).includes("mixed")),
+);
+
+// Quick-add term modal submits /api/preset/quick_add
+let quickAddBody = null;
+fetchHandler = async (url, opts) => {
+  if (String(url).includes("/api/preset/quick_add")) quickAddBody = JSON.parse(opts.body);
+  return { ok: true, status: 200, json: async () => ({ ok: true, lint: [] }), statusText: "OK" };
+};
+byId("term-source").value = "Cartethyia";
+byId("term-target").value = "卡提希娅";
+byId("term-alias").value = "Cartesia";
+byId("term-ok").onclick();
+await new Promise((r) => setImmediate(r));
+await new Promise((r) => setImmediate(r));
+check(
+  "quick-add term modal posts /api/preset/quick_add",
+  quickAddBody && quickAddBody.source === "Cartethyia" && quickAddBody.alias === "Cartesia",
+  JSON.stringify(quickAddBody),
+);
 
 console.log(failures === 0 ? "\nWEB SMOKE: ALL PASS" : `\nWEB SMOKE: ${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);
