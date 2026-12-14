@@ -122,6 +122,22 @@ def main() -> int:
     app.processEvents()
     check("background box renders", canvas.grab().save(str(out_dir / "ui_selftest_box.png"), "PNG"))
 
+    # Word-aware English wrapping: never split "objective" mid-word when it fits
+    from PySide6.QtGui import QFontMetrics as _QFM
+    from app.ui.overlay import _wrapped as _wrap_fn
+
+    _, dst_f = canvas._fonts()
+    wrapped = _wrap_fn(
+        "We need to rotate to the objective fast",
+        _QFM(dst_f),
+        220,
+    )
+    check(
+        "word-aware wrapping preserves English words",
+        all("objective" in ln or not any(p in ln for p in ("objec", "tive")) for ln in wrapped),
+        str(wrapped),
+    )
+
     # --------------------------------------------------------------- overlay
     controller = FakeController()
     state = UiState("ui_selftest_state.json", defaults={"x": 200, "y": 200})
@@ -357,11 +373,22 @@ def main() -> int:
         from PySide6.QtWidgets import QTableWidgetItem as _TWI
         dlg.table.setItem(1, 0, _TWI("buff"))
         dlg.table.setItem(1, 1, _TWI("加强"))
+        dlg.table.setItem(1, 2, _TWI("buf, buffing"))
+        # Search filter hides non-matching row 0, yet save must keep BOTH rows!
+        dlg.search_input.setText("buff")
+        app.processEvents()
+        hidden_row0 = dlg.table.isRowHidden(0) and not dlg.table.isRowHidden(1)
+        dlg._refresh_lint()
+        lint_warned = dlg.lint_label.property("ok") == "false"
         dlg._save()
         app.processEvents()
-        check("preset editor save hot-reloads",
-              pm.get("t")["glossary"][-1]["source"] == "buff"
-              and pm.get("t")["glossary"][-1]["target"] == "加强")
+        check("preset editor 3-col aliases + search + lint work",
+              hidden_row0 and lint_warned
+              and len(pm.get("t")["glossary"]) == 2
+              and pm.get("t")["glossary"][1]["source"] == "buff"
+              and pm.get("t")["glossary"][1]["aliases"] == ["buf", "buffing"])
+        dlg.search_input.clear()
+        app.processEvents()
         # row deletion: select row 0 and delete it
         dlg.table.selectRow(0)
         dlg._delete_selected()
@@ -411,8 +438,10 @@ def main() -> int:
     check("offline QR generation", not pixmap.isNull() and pixmap.width() > 100)
     dialog = QrDialog(8000, "secret", overlay)
     check(
-        "pairing dialog builds",
-        dialog.web_url.endswith("?token=secret") and dialog.api_base.endswith(":8000"),
+        "pairing dialog builds with unified dark theme",
+        dialog.web_url.endswith("?token=secret")
+        and dialog.api_base.endswith(":8000")
+        and "#13161C" in dialog.styleSheet(),
         dialog.web_url,
     )
 

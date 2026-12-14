@@ -14,7 +14,10 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import math
+import re
 import time
+from collections import OrderedDict
 from ctypes import wintypes
 from typing import Any
 
@@ -36,6 +39,7 @@ from PySide6.QtGui import (
     QPainter,
     QPainterPath,
     QPen,
+    QPixmap,
 )
 from PySide6.QtWidgets import (
     QApplication,
@@ -52,6 +56,23 @@ from PySide6.QtWidgets import (
 
 from app.ui.hotkeys import HotkeyManager, read_wm_hotkey
 from app.ui.settings import UiState
+from app.ui.theme import (
+    ERR,
+    OK,
+    SUB_DST_DRAFT,
+    SUB_DST_FINAL,
+    SUB_HINT,
+    SUB_OUTLINE,
+    SUB_PENDING,
+    SUB_SHADOW,
+    SUB_SRC_DRAFT,
+    SUB_SRC_FINAL,
+    WARN,
+    make_subtitle_font,
+    popover_qss,
+    status_dot_style,
+    toast_qss,
+)
 
 log = logging.getLogger("livesub.overlay")
 
@@ -64,24 +85,16 @@ user32.SetWindowLongW.restype = wintypes.LONG
 GWL_EXSTYLE = -20
 WS_EX_TRANSPARENT = 0x00000020
 
-# Subtitle typography: source is secondary (dim, slightly cyan), the Chinese
-# translation carries the main visual weight in high-contrast white.
-SOURCE_COLOR = QColor(176, 196, 206)
-TRANSLATION_COLOR = QColor(255, 255, 255)
-PENDING_COLOR = QColor(150, 158, 166)
-DRAFT_SRC_COLOR = QColor(168, 196, 204)   # 柔和淡青：草稿原文原地增长
-DRAFT_DST_COLOR = QColor(196, 204, 210)   # 柔和浅灰：草稿译文
-OUTLINE_COLOR = QColor(0, 0, 0, 240)
+SOURCE_COLOR = SUB_SRC_FINAL
+TRANSLATION_COLOR = SUB_DST_FINAL
+PENDING_COLOR = SUB_PENDING
+DRAFT_SRC_COLOR = SUB_SRC_DRAFT
+DRAFT_DST_COLOR = SUB_DST_DRAFT
+OUTLINE_COLOR = SUB_OUTLINE
 PADDING = 14
 ENTRY_GAP = 14
 LINE_LEADING = 3
 RESIZE_MARGIN = 9
-
-# Restrained chrome: charcoal capsule, hairline border.
-CHROME_BG = "rgba(16, 18, 22, 224)"
-CHROME_BORDER = "rgba(255, 255, 255, 26)"
-FG = "#E7EAEE"
-DIM = "#9AA3AC"
 
 LEAVE_DEBOUNCE_MS = 350
 
@@ -91,6 +104,8 @@ HOTKEY_VISIBLE = 3
 
 STARTUP_HINT = "加载中..."
 LOCATE_SEC = 2.0
+
+_WRAP_TOKEN_RE = re.compile(r"[A-Za-z0-9_'-]+|\s+|.")
 
 
 def safe_geometry(x: int, y: int, width: int, height: int) -> tuple[int, int]:
@@ -135,14 +150,32 @@ def _fallback_position(width: int, height: int) -> tuple[int, int]:
 
 
 def _wrapped(text: str, metrics: QFontMetrics, max_width: int) -> list[str]:
-    """Greedy wrap that also breaks between CJK characters."""
+    """Word-aware wrap for Latin tokens, char-level wrap for CJK."""
+    if not text:
+        return [""]
     lines: list[str] = []
     current = ""
-    for char in text:
-        candidate = current + char
+    for token in _WRAP_TOKEN_RE.findall(text):
+        candidate = current + token
         if current and metrics.horizontalAdvance(candidate) > max_width:
-            lines.append(current.rstrip())
-            current = char.lstrip()
+            if current.strip():
+                lines.append(current.rstrip())
+            token = token.lstrip()
+            if not token:
+                current = ""
+                continue
+            if metrics.horizontalAdvance(token) > max_width:
+                # Single word longer than the whole line: split by character
+                piece = ""
+                for ch in token:
+                    if piece and metrics.horizontalAdvance(piece + ch) > max_width:
+                        lines.append(piece)
+                        piece = ch
+                    else:
+                        piece += ch
+                current = piece
+            else:
+                current = token
         else:
             current = candidate
     if current.strip():
@@ -151,7 +184,11 @@ def _wrapped(text: str, metrics: QFontMetrics, max_width: int) -> list[str]:
 
 
 class SubtitleCanvas(QWidget):
-    """Renders the recent subtitle entries with a stroked outline."""
+    """Renders recent subtitle entries with dual-layer shadow, outline & HiDPI cache."""
+
+    _LINE_CACHE_MAX = 32
+    _ENTER_ANIM_SEC = 0.14
+    _TR_FADE_SEC = 0.16
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -166,10 +203,58 @@ class SubtitleCanvas(QWidget):
         self.background_opacity = 0.35
         self.max_lines = 2
 
+        self._line_cache: OrderedDict[tuple[Any, ...], tuple[QPixmap, int, int]] = OrderedDict()
+        self._anim: dict[Any, dict[str, Any]] = {}
+        self._anim_timer = QTimer(self)
+        self._anim_timer.setInterval(16)
+        self._anim_timer.timeout.connect(self._tick_anim)
+
     # ------------------------------------------------------------------ data
 
     def set_entries(self, entries: list[dict[str, Any]]) -> None:
         self._entries = list(entries)[-self.max_lines :]
+        now = time.monotonic()
+        active_ids = set()
+        need_anim = False
+        for entry in self._entries:
+            uid = entry.get("id")
+            active_ids.add(uid)
+            has_tr = bool(entry.get("translation"))
+            anim = self._anim.get(uid)
+            if anim is None:
+                self._anim[uid] = {
+                    "enter_t": now,
+                    "had_tr": has_tr,
+                    "tr_t": 0.0,  # entries born with translation stay crisp immediately
+                }
+                need_anim = True
+            else:
+                if has_tr and not anim["had_tr"]:
+                    anim["had_tr"] = True
+                    anim["tr_t"] = now
+                    need_anim = True
+                elif (now - anim["enter_t"]) < self._ENTER_ANIM_SEC or (
+                    anim["tr_t"] > 0.0 and (now - anim["tr_t"]) < self._TR_FADE_SEC
+                ):
+                    need_anim = True
+        for stale_id in [k for k in self._anim if k not in active_ids]:
+            self._anim.pop(stale_id, None)
+        if need_anim and not self._anim_timer.isActive():
+            self._anim_timer.start()
+        self.update()
+
+    def _tick_anim(self) -> None:
+        now = time.monotonic()
+        still_running = False
+        for anim in self._anim.values():
+            if (now - anim["enter_t"]) < self._ENTER_ANIM_SEC:
+                still_running = True
+                break
+            if anim["tr_t"] > 0.0 and (now - anim["tr_t"]) < self._TR_FADE_SEC:
+                still_running = True
+                break
+        if not still_running:
+            self._anim_timer.stop()
         self.update()
 
     def set_hint(self, text: str) -> None:
@@ -179,6 +264,8 @@ class SubtitleCanvas(QWidget):
 
     def clear_entries(self) -> None:
         self._entries = []
+        self._anim.clear()
+        self._anim_timer.stop()
         self.update()
 
     def content_height(self) -> int:
@@ -207,11 +294,8 @@ class SubtitleCanvas(QWidget):
     # --------------------------------------------------------------- metrics
 
     def _fonts(self) -> tuple[QFont, QFont]:
-        src = QFont("Microsoft YaHei UI")
-        src.setPixelSize(max(10, round(self.font_size * self.src_font_ratio)))
-        dst = QFont("Microsoft YaHei UI")
-        dst.setPixelSize(max(12, self.font_size))
-        dst.setBold(True)
+        src = make_subtitle_font(max(10, round(self.font_size * self.src_font_ratio)), bold=False)
+        dst = make_subtitle_font(max(12, self.font_size), bold=True)
         return src, dst
 
     def sizeHint(self) -> Any:
@@ -243,12 +327,15 @@ class SubtitleCanvas(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
         painter.setRenderHint(QPainter.TextAntialiasing, True)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
 
         rect = self.rect()
         if self.background_opacity > 0.001:
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(9, 10, 12, int(255 * self.background_opacity)))
-            painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 10, 10)
+            alpha = int(255 * self.background_opacity)
+            painter.setBrush(QColor(11, 13, 17, alpha))
+            border_alpha = min(32, int(48 * self.background_opacity))
+            painter.setPen(QPen(QColor(255, 255, 255, border_alpha), 1))
+            painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 12, 12)
 
         src_font, dst_font = self._fonts()
         src_metrics = QFontMetrics(src_font)
@@ -259,11 +346,26 @@ class SubtitleCanvas(QWidget):
         if self._hint:
             y -= self._draw_text(
                 painter, self._hint, rect.left() + PADDING, y,
-                src_font, QColor(217, 164, 65), max_width, align_center=True, rect=rect,
+                src_font, SUB_HINT, max_width, align_center=True, rect=rect,
             ) + ENTRY_GAP
 
+        now = time.monotonic()
         for entry in reversed(self._entries):
             draft = bool(entry.get("is_draft"))
+            anim = self._anim.get(entry.get("id"))
+            dy = 0
+            tr_alpha = 1.0
+            if anim is not None:
+                ep = min(1.0, max(0.0, (now - anim["enter_t"]) / self._ENTER_ANIM_SEC))
+                if ep < 1.0:
+                    eased = 1.0 - (1.0 - ep) ** 3
+                    dy = int(round((1.0 - eased) * 4.0))
+                if anim["tr_t"] > 0.0:
+                    tp = min(1.0, max(0.0, (now - anim["tr_t"]) / self._TR_FADE_SEC))
+                    if tp < 1.0:
+                        eased_t = 1.0 - (1.0 - tp) ** 2
+                        tr_alpha = 0.35 + 0.65 * eased_t
+
             if self.display_mode != "source":
                 text = entry.get("translation") or "…"
                 if entry.get("translation"):
@@ -271,8 +373,9 @@ class SubtitleCanvas(QWidget):
                 else:
                     color = PENDING_COLOR
                 y -= self._draw_text(
-                    painter, text, rect.left() + PADDING, y,
+                    painter, text, rect.left() + PADDING, y + dy,
                     dst_font, color, max_width, align_center=True, rect=rect,
+                    opacity=tr_alpha,
                 )
                 # breathing room between the translation and its source line
                 y -= 2
@@ -280,11 +383,64 @@ class SubtitleCanvas(QWidget):
                 source = entry.get("source", "")
                 if source:
                     y -= self._draw_text(
-                        painter, source, rect.left() + PADDING, y,
+                        painter, source, rect.left() + PADDING, y + dy,
                         src_font, DRAFT_SRC_COLOR if draft else SOURCE_COLOR,
                         max_width, align_center=True, rect=rect,
                     )
             y -= ENTRY_GAP
+
+    def _render_line_pixmap(
+        self, line: str, font: QFont, metrics: QFontMetrics, color: QColor
+    ) -> tuple[QPixmap, int, int]:
+        dpr = max(1.0, float(self.devicePixelRatioF()))
+        key = (line, font.pixelSize(), font.bold(), color.rgba(), round(dpr, 2))
+        cached = self._line_cache.get(key)
+        if cached is not None:
+            self._line_cache.move_to_end(key)
+            return cached
+
+        pad_x = 5
+        pad_y = 4
+        logical_w = max(8, metrics.horizontalAdvance(line) + pad_x * 2)
+        logical_h = max(8, metrics.height() + pad_y * 2)
+        pixmap = QPixmap(int(math.ceil(logical_w * dpr)), int(math.ceil(logical_h * dpr)))
+        pixmap.fill(Qt.transparent)
+        pixmap.setDevicePixelRatio(dpr)
+
+        p = QPainter(pixmap)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setRenderHint(QPainter.TextAntialiasing, True)
+
+        pix_baseline = pad_y + metrics.ascent()
+
+        # Pass 1: soft drop shadow
+        shadow_path = QPainterPath()
+        shadow_path.addText(pad_x, pix_baseline + 1.5, font, line)
+        shadow_pen = QPen(SUB_SHADOW, max(1.8, font.pixelSize() / 10.0))
+        shadow_pen.setJoinStyle(Qt.RoundJoin)
+        p.setPen(shadow_pen)
+        p.setBrush(SUB_SHADOW)
+        p.drawPath(shadow_path)
+
+        # Pass 2: crisp outline + Pass 3: foreground fill
+        path = QPainterPath()
+        path.addText(pad_x, pix_baseline, font, line)
+        stroke = QPen(OUTLINE_COLOR, max(1.6, font.pixelSize() / 11.0))
+        stroke.setJoinStyle(Qt.RoundJoin)
+        p.setPen(stroke)
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(path)
+
+        p.setPen(Qt.NoPen)
+        p.setBrush(color)
+        p.drawPath(path)
+        p.end()
+
+        entry = (pixmap, pad_x, pix_baseline)
+        self._line_cache[key] = entry
+        while len(self._line_cache) > self._LINE_CACHE_MAX:
+            self._line_cache.popitem(last=False)
+        return entry
 
     def _draw_text(
         self,
@@ -297,30 +453,26 @@ class SubtitleCanvas(QWidget):
         max_width: int,
         align_center: bool = False,
         rect: QRect | None = None,
+        opacity: float = 1.0,
     ) -> int:
         metrics = QFontMetrics(font)
         lines = _wrapped(text, metrics, max_width)
         y = bottom
+        prev_opacity = painter.opacity()
+        if opacity < 0.999:
+            painter.setOpacity(prev_opacity * opacity)
         for line in reversed(lines):
             baseline = y - metrics.descent()
             offset = 0
             if align_center and rect is not None:
                 offset = max(0, (max_width - metrics.horizontalAdvance(line)) // 2)
 
-            path = QPainterPath()
-            path.addText(x + offset, baseline, font, line)
-
-            stroke = QPen(OUTLINE_COLOR, max(2.0, font.pixelSize() / 9.0))
-            stroke.setJoinStyle(Qt.RoundJoin)
-            painter.setPen(stroke)
-            painter.setBrush(Qt.NoBrush)
-            painter.drawPath(path)
-
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(color)
-            painter.drawPath(path)
+            pixmap, pad_x, pix_baseline = self._render_line_pixmap(line, font, metrics, color)
+            painter.drawPixmap(int(x + offset - pad_x), int(baseline - pix_baseline), pixmap)
 
             y -= metrics.height() + LINE_LEADING
+        if opacity < 0.999:
+            painter.setOpacity(prev_opacity)
         return bottom - y
 
 
@@ -336,11 +488,7 @@ class Toast(QWidget):
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
         self._label = QLabel("", self)
         self._label.setAlignment(Qt.AlignCenter)
-        self._label.setStyleSheet(
-            f"color:{FG}; background:rgba(16,18,22,235);"
-            f"border:1px solid {CHROME_BORDER}; border-radius:8px;"
-            "padding:8px 14px; font-size:13px;"
-        )
+        self._label.setStyleSheet(toast_qss())
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self._label)
@@ -367,46 +515,7 @@ class Toast(QWidget):
         user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_TRANSPARENT)
 
 
-_CHROME_QSS = f"""
-QWidget#capsule, QWidget#popover {{
-    background: {CHROME_BG};
-    border: 1px solid {CHROME_BORDER};
-    border-radius: 9px;
-}}
-QWidget#capsule QLabel, QWidget#popover QLabel {{
-    background: transparent; border: none; color: {DIM}; font-size: 12px;
-}}
-QPushButton {{
-    background: rgba(255,255,255,10); color: {FG};
-    border: 1px solid rgba(255,255,255,18); border-radius: 6px;
-    padding: 3px 10px; font-size: 12px;
-}}
-QPushButton:hover {{ background: rgba(255,255,255,20); }}
-QPushButton:pressed {{ background: rgba(255,255,255,28); }}
-QPushButton:disabled {{ color: #6E7680; background: rgba(255,255,255,6); }}
-QPushButton:checked {{ background: rgba(255,255,255,26); border-color: rgba(255,255,255,46); }}
-QComboBox {{
-    background: rgba(255,255,255,10); color: {FG};
-    border: 1px solid rgba(255,255,255,18); border-radius: 6px;
-    padding: 3px 8px; font-size: 12px;
-}}
-QComboBox:hover {{ background: rgba(255,255,255,20); }}
-QComboBox:disabled {{ color: #6E7680; }}
-QComboBox::drop-down {{ border: none; width: 16px; }}
-QComboBox QAbstractItemView {{
-    background: #16181D; color: {FG};
-    border: 1px solid rgba(255,255,255,26);
-    selection-background-color: rgba(255,255,255,26);
-    selection-color: #FFFFFF; outline: none; padding: 2px;
-}}
-QSlider::groove:horizontal {{
-    height: 3px; background: rgba(255,255,255,26); border-radius: 1px;
-}}
-QSlider::handle:horizontal {{
-    width: 12px; margin: -5px 0; background: #C7CDD4; border-radius: 6px;
-}}
-QSlider::handle:horizontal:hover {{ background: #FFFFFF; }}
-"""
+_CHROME_QSS = popover_qss()
 
 
 class _Combo(QComboBox):
@@ -547,92 +656,173 @@ class SubtitleOverlay(QWidget):
 
     def _build_popover(self, modes: list[tuple[str, str]],
                        presets: list[tuple[str, str]], devices: list[str]) -> None:
-        """All controls live here (YouTube-CC minimal: single ⚙ entry)."""
-        grid = QGridLayout(self.popover)
-        grid.setContentsMargins(12, 10, 12, 10)
-        grid.setHorizontalSpacing(10)
-        grid.setVerticalSpacing(8)
+        """Sectioned popover with live status header and numeric slider readouts."""
+        self.popover.setMinimumWidth(348)
+        root = QVBoxLayout(self.popover)
+        root.setContentsMargins(14, 12, 14, 12)
+        root.setSpacing(10)
 
+        # Header: semantic status dot + summary + latency pill + retry button
+        status_row = QHBoxLayout()
+        status_row.setSpacing(8)
+        self.status_dot = QLabel("", self.popover)
+        self.status_dot.setFixedSize(8, 8)
+        self.status_dot.setStyleSheet(status_dot_style(WARN))
+        status_row.addWidget(self.status_dot)
+
+        self.status_title = QLabel("加载中…", self.popover)
+        self.status_title.setProperty("class", "statusTitle")
+        status_row.addWidget(self.status_title, 1)
+
+        self.latency_label = QLabel("", self.popover)
+        self.latency_label.setProperty("class", "monoValue")
+        status_row.addWidget(self.latency_label)
+
+        self.retry_button = QPushButton("重试", self.popover)
+        self.retry_button.setObjectName("retryBtn")
+        self.retry_button.hide()
+        self.retry_button.clicked.connect(self._retry_engine)
+        status_row.addWidget(self.retry_button)
+        root.addLayout(status_row)
+
+        div0 = QFrame(self.popover)
+        div0.setProperty("class", "divider")
+        root.addWidget(div0)
+
+        # Section 1: Engine & Terms
+        sec1 = QLabel("引擎与术语", self.popover)
+        sec1.setProperty("class", "sectionTitle")
+        root.addWidget(sec1)
+
+        quick_row = QHBoxLayout()
+        quick_row.setSpacing(8)
         self.pause_button = QPushButton("暂停监听", self.popover)
         self.pause_button.clicked.connect(self._toggle_pause)
-        grid.addWidget(self.pause_button, 0, 0, 1, 2)
+        quick_row.addWidget(self.pause_button, 1)
 
         self.click_button = QPushButton("鼠标穿透", self.popover)
         self.click_button.setCheckable(True)
         self.click_button.clicked.connect(self.toggle_click_through)
-        grid.addWidget(self.click_button, 0, 2, 1, 2)
+        quick_row.addWidget(self.click_button, 1)
+        root.addLayout(quick_row)
 
-        grid.addWidget(QLabel("模型", self.popover), 1, 0)
+        g1 = QGridLayout()
+        g1.setHorizontalSpacing(8)
+        g1.setVerticalSpacing(7)
+        g1.addWidget(QLabel("模型", self.popover), 0, 0)
         self.mode_combo = _Combo(self, self.popover)
         for key, label in modes:
             self.mode_combo.addItem(label, key)
         self.mode_combo.currentIndexChanged.connect(self._mode_changed)
-        grid.addWidget(self.mode_combo, 1, 1, 1, 3)
+        g1.addWidget(self.mode_combo, 0, 1, 1, 2)
 
-        grid.addWidget(QLabel("预设", self.popover), 2, 0)
+        g1.addWidget(QLabel("预设", self.popover), 1, 0)
         self.preset_combo = _Combo(self, self.popover)
         for key, label in presets:
             self.preset_combo.addItem(label, key)
         self.preset_combo.currentIndexChanged.connect(self._preset_changed)
-        grid.addWidget(self.preset_combo, 2, 1, 1, 2)
+        g1.addWidget(self.preset_combo, 1, 1)
         self.edit_terms_button = QPushButton("编辑术语", self.popover)
         self.edit_terms_button.clicked.connect(self._open_preset_editor)
-        grid.addWidget(self.edit_terms_button, 2, 3)
-
-        grid.addWidget(QLabel("显示", self.popover), 3, 0)
-        self.display_combo = _Combo(self, self.popover)
-        for key, label in (("bilingual", "双语"), ("source", "仅原文"), ("translation", "仅译文")):
-            self.display_combo.addItem(label, key)
-        self.display_combo.currentIndexChanged.connect(self._display_changed)
-        grid.addWidget(self.display_combo, 3, 1)
-
-        grid.addWidget(QLabel("行数", self.popover), 3, 2)
-        self.lines_combo = _Combo(self, self.popover)
-        for count in (1, 2, 3):
-            self.lines_combo.addItem(f"{count} 条", count)
-        self.lines_combo.currentIndexChanged.connect(self._lines_changed)
-        grid.addWidget(self.lines_combo, 3, 3)
-
-        grid.addWidget(QLabel("底框", self.popover), 4, 0)
-        self.opacity_slider = QSlider(Qt.Horizontal, self.popover)
-        self.opacity_slider.setRange(0, 85)
-        self.opacity_slider.setFixedWidth(150)
-        self.opacity_slider.valueChanged.connect(self._opacity_changed)
-        grid.addWidget(self.opacity_slider, 4, 1)
-
-        grid.addWidget(QLabel("字号", self.popover), 4, 2)
-        self.font_slider = QSlider(Qt.Horizontal, self.popover)
-        self.font_slider.setRange(14, 40)
-        self.font_slider.setFixedWidth(150)
-        self.font_slider.valueChanged.connect(self._font_changed)
-        grid.addWidget(self.font_slider, 4, 3)
-
-        grid.addWidget(QLabel("VAD", self.popover), 5, 0)
-        self.vad_slider = QSlider(Qt.Horizontal, self.popover)
-        self.vad_slider.setRange(20, 90)
-        self.vad_slider.setFixedWidth(150)
-        self.vad_slider.valueChanged.connect(self._vad_changed)
-        grid.addWidget(self.vad_slider, 5, 1)
+        g1.addWidget(self.edit_terms_button, 1, 2)
 
         self.streaming_check = QPushButton("流式出字", self.popover)
         self.streaming_check.setCheckable(True)
         self.streaming_check.setChecked(bool(self.state.get("streaming_enabled", True)))
         self.streaming_check.clicked.connect(self._streaming_toggled)
-        grid.addWidget(self.streaming_check, 5, 2, 1, 2)
+        g1.addWidget(self.streaming_check, 2, 1, 1, 2)
+        root.addLayout(g1)
 
-        grid.addWidget(QLabel("设备", self.popover), 6, 0)
+        div1 = QFrame(self.popover)
+        div1.setProperty("class", "divider")
+        root.addWidget(div1)
+
+        # Section 2: Subtitle Appearance
+        sec2 = QLabel("字幕外观", self.popover)
+        sec2.setProperty("class", "sectionTitle")
+        root.addWidget(sec2)
+
+        g2 = QGridLayout()
+        g2.setHorizontalSpacing(8)
+        g2.setVerticalSpacing(7)
+        g2.addWidget(QLabel("显示", self.popover), 0, 0)
+        self.display_combo = _Combo(self, self.popover)
+        for key, label in (("bilingual", "双语"), ("source", "仅原文"), ("translation", "仅译文")):
+            self.display_combo.addItem(label, key)
+        self.display_combo.currentIndexChanged.connect(self._display_changed)
+        g2.addWidget(self.display_combo, 0, 1)
+
+        g2.addWidget(QLabel("行数", self.popover), 0, 2)
+        self.lines_combo = _Combo(self, self.popover)
+        for count in (1, 2, 3):
+            self.lines_combo.addItem(f"{count} 条", count)
+        self.lines_combo.currentIndexChanged.connect(self._lines_changed)
+        g2.addWidget(self.lines_combo, 0, 3)
+
+        g2.addWidget(QLabel("底框", self.popover), 1, 0)
+        self.opacity_slider = QSlider(Qt.Horizontal, self.popover)
+        self.opacity_slider.setRange(0, 85)
+        self.opacity_slider.valueChanged.connect(self._opacity_changed)
+        g2.addWidget(self.opacity_slider, 1, 1, 1, 2)
+        self.opacity_value_label = QLabel("35%", self.popover)
+        self.opacity_value_label.setProperty("class", "monoValue")
+        self.opacity_value_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.opacity_value_label.setFixedWidth(40)
+        g2.addWidget(self.opacity_value_label, 1, 3)
+
+        g2.addWidget(QLabel("字号", self.popover), 2, 0)
+        self.font_slider = QSlider(Qt.Horizontal, self.popover)
+        self.font_slider.setRange(14, 40)
+        self.font_slider.valueChanged.connect(self._font_changed)
+        g2.addWidget(self.font_slider, 2, 1, 1, 2)
+        self.font_value_label = QLabel("22px", self.popover)
+        self.font_value_label.setProperty("class", "monoValue")
+        self.font_value_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.font_value_label.setFixedWidth(40)
+        g2.addWidget(self.font_value_label, 2, 3)
+
+        g2.addWidget(QLabel("VAD", self.popover), 3, 0)
+        self.vad_slider = QSlider(Qt.Horizontal, self.popover)
+        self.vad_slider.setRange(20, 90)
+        self.vad_slider.valueChanged.connect(self._vad_changed)
+        g2.addWidget(self.vad_slider, 3, 1, 1, 2)
+        self.vad_value_label = QLabel("0.55", self.popover)
+        self.vad_value_label.setProperty("class", "monoValue")
+        self.vad_value_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.vad_value_label.setFixedWidth(40)
+        g2.addWidget(self.vad_value_label, 3, 3)
+        root.addLayout(g2)
+
+        div2 = QFrame(self.popover)
+        div2.setProperty("class", "divider")
+        root.addWidget(div2)
+
+        # Section 3: Audio & Companion
+        sec3 = QLabel("音频与副屏", self.popover)
+        sec3.setProperty("class", "sectionTitle")
+        root.addWidget(sec3)
+
+        dev_row = QHBoxLayout()
+        dev_row.setSpacing(8)
+        dev_row.addWidget(QLabel("设备", self.popover))
         self.device_combo = _Combo(self, self.popover)
         self.device_combo.addItem("默认内录设备", "")
         for name in devices:
             self.device_combo.addItem(name, name)
         self.device_combo.currentIndexChanged.connect(self._device_changed)
-        grid.addWidget(self.device_combo, 6, 1, 1, 3)
+        dev_row.addWidget(self.device_combo, 1)
+        root.addLayout(dev_row)
 
         self.pair_button = QPushButton("手机配对二维码", self.popover)
         self.pair_button.clicked.connect(self._open_pair)
-        grid.addWidget(self.pair_button, 7, 0, 1, 4)
+        root.addWidget(self.pair_button)
 
         self.popover.adjustSize()
+
+    def _retry_engine(self) -> None:
+        mode = self.mode_combo.currentData() or self._status.get("asr_mode")
+        if mode:
+            self.controller.switch_mode(mode)
 
     def _toggle_popover(self) -> None:
         if self.popover.isVisible():
@@ -753,16 +943,20 @@ class SubtitleOverlay(QWidget):
         self.lines_combo.blockSignals(False)
 
         self.opacity_slider.blockSignals(True)
-        self.opacity_slider.setValue(int(round(self.canvas.background_opacity * 100)))
+        op_pct = int(round(self.canvas.background_opacity * 100))
+        self.opacity_slider.setValue(op_pct)
         self.opacity_slider.blockSignals(False)
+        self.opacity_value_label.setText(f"{op_pct}%")
 
         self.font_slider.blockSignals(True)
         self.font_slider.setValue(self.canvas.font_size)
         self.font_slider.blockSignals(False)
+        self.font_value_label.setText(f"{self.canvas.font_size}px")
 
         self.vad_slider.blockSignals(True)
         self.vad_slider.setValue(55)
         self.vad_slider.blockSignals(False)
+        self.vad_value_label.setText("0.55")
 
         device = str(self.state.get("audio_device", ""))
         index = self.device_combo.findData(device)
@@ -903,8 +1097,10 @@ class SubtitleOverlay(QWidget):
 
         if isinstance(pipeline.get("vad_threshold"), (int, float)):
             self.vad_slider.blockSignals(True)
-            self.vad_slider.setValue(int(round(pipeline["vad_threshold"] * 100)))
+            val = int(round(pipeline["vad_threshold"] * 100))
+            self.vad_slider.setValue(val)
             self.vad_slider.blockSignals(False)
+            self.vad_value_label.setText(f"{val / 100:.2f}")
 
         if "streaming_enabled" in pipeline:
             self.streaming_check.blockSignals(True)
@@ -928,10 +1124,44 @@ class SubtitleOverlay(QWidget):
         else:
             self.mode_combo.setToolTip("")
 
-        ready = asr_state == "ready" and status.get("mt_ready")
-        self._ready = bool(ready)
+        ready = asr_state == "ready" and bool(status.get("mt_ready"))
+        self._ready = ready
         if not ready:
             self.wake()
+
+        # Header status readout
+        mode_label = self.mode_combo.currentText() or str(status.get("asr_mode", ""))
+        if asr_state == "error":
+            self.status_dot.setStyleSheet(status_dot_style(ERR))
+            self.status_title.setText(f"识别异常 · {mode_label}")
+            self.retry_button.show()
+        elif not status.get("mt_ready"):
+            self.status_dot.setStyleSheet(status_dot_style(WARN if asr_state != "error" else ERR))
+            self.status_title.setText("翻译加载中…" if asr_state != "error" else "引擎异常")
+            self.retry_button.setVisible(bool(status.get("mt_error")))
+        elif self._switching or asr_state in {"starting", "stopped"}:
+            self.status_dot.setStyleSheet(status_dot_style(WARN))
+            self.status_title.setText(f"切换中 · {mode_label}" if self._switching else "引擎启动中…")
+            self.retry_button.hide()
+        elif self._paused:
+            self.status_dot.setStyleSheet(status_dot_style(WARN))
+            self.status_title.setText(f"已暂停 · {mode_label}")
+            self.retry_button.hide()
+        else:
+            self.status_dot.setStyleSheet(status_dot_style(OK))
+            self.status_title.setText(f"就绪 · {mode_label}")
+            self.retry_button.hide()
+
+        lat = pipeline.get("latency") or {}
+        last = lat.get("last")
+        if isinstance(last, dict):
+            self.latency_label.setText(
+                f"ASR {int(round(last.get('asr_ms', 0)))}ms · MT {int(round(last.get('mt_ms', 0)))}ms"
+            )
+        elif lat.get("samples"):
+            self.latency_label.setText(f"P50 {int(round(lat.get('p50_e2e_ms', 0)))}ms")
+        else:
+            self.latency_label.setText("")
 
     def force_locate(self) -> None:
         """Flash the locator frame so a lost/invisible overlay can be found."""
@@ -1177,15 +1407,19 @@ class SubtitleOverlay(QWidget):
         self._fit_height()
 
     def _vad_changed(self, value: int) -> None:
+        self.vad_value_label.setText(f"{value / 100:.2f}")
         self.controller.set_vad(value / 100.0)
 
     def _opacity_changed(self, value: int) -> None:
+        self.opacity_value_label.setText(f"{int(value)}%")
         self.canvas.background_opacity = value / 100.0
         self.state.set("background_opacity", value / 100.0)
         self.canvas.update()
 
     def _font_changed(self, value: int) -> None:
+        self.font_value_label.setText(f"{int(value)}px")
         self.canvas.font_size = int(value)
+        self.canvas._line_cache.clear()
         self.state.set("font_size", int(value))
         self._fit_height()
         self.canvas.update()
@@ -1331,6 +1565,7 @@ class SubtitleOverlay(QWidget):
 
     def shutdown(self) -> None:
         self.hotkeys.unregister_all()
+        self.canvas._anim_timer.stop()
         self.popover.hide()
         self.popover.close()
         self.toast.close()

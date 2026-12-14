@@ -1,15 +1,16 @@
-"""Visual preset editor: glossary table + Haas reading list, atomic save.
+"""Visual preset editor: 3-column glossary + aliases table, live search,
+Haas reading list, and non-blocking lint diagnostics.
 
 Opened from the HUD ⚙ panel's「编辑术语」. Strictly compatible with the
-existing presets/*.yaml schema (name/label/asr_keywords/glossary/...):
-only glossary + asr_keywords are edited, every other field is preserved.
+existing presets/*.yaml schema (name/label/asr_keywords/glossary/...).
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QInputDialog,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
@@ -26,57 +28,34 @@ from PySide6.QtWidgets import (
 )
 
 from app.core.config import PresetManager
+from app.core.glossary import lint_preset
+from app.ui.theme import dialog_qss
 
-_QSS = """
-QDialog { background: #14161B; }
-QLabel { color: #9AA3AC; font-size: 12px; }
-QTableWidget {
-    background: #1A1D23; color: #E7EAEE; gridline-color: rgba(255,255,255,20);
-    border: 1px solid rgba(255,255,255,26); font-size: 13px;
-}
-QHeaderView::section {
-    background: #14161B; color: #9AA3AC; border: none; padding: 4px;
-}
-QPlainTextEdit {
-    background: #1A1D23; color: #E7EAEE; border: 1px solid rgba(255,255,255,26);
-    font-size: 13px;
-}
-QComboBox {
-    background: #1A1D23; color: #E7EAEE; border: 1px solid rgba(255,255,255,26);
-    border-radius: 5px; padding: 3px 8px; font-size: 13px;
-}
-QComboBox QAbstractItemView {
-    background: #16181D; color: #E7EAEE; selection-background-color: rgba(255,255,255,26);
-}
-QPushButton {
-    background: rgba(255,255,255,12); color: #E7EAEE;
-    border: 1px solid rgba(255,255,255,20); border-radius: 5px;
-    padding: 5px 12px; font-size: 12px;
-}
-QPushButton:hover { background: rgba(255,255,255,24); }
-QPushButton#primary { background: #E7EAEE; color: #0B0C0E; font-weight: 600; }
-"""
+_ALIAS_SPLIT = re.compile(r"[,，]")
 
 
 class PresetEditorDialog(QDialog):
-    """Two-zone editor: MT glossary table + Haas reading keywords list."""
+    """Unified editor: 3-col glossary (source/target/aliases) + Haas readings."""
 
     saved = Signal(str)
     deleted = Signal(str)
 
-    def __init__(self, presets: PresetManager, current: str = "",
-                 parent: Any = None) -> None:
+    def __init__(
+        self, presets: PresetManager, current: str = "", parent: Any = None
+    ) -> None:
         super().__init__(parent)
         self.presets = presets
+        self._loading = False
         self.setWindowTitle("编辑术语预设")
-        self.setStyleSheet(_QSS)
-        self.setMinimumSize(460, 480)
+        self.setStyleSheet(dialog_qss())
+        self.setMinimumSize(640, 560)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(14, 12, 14, 12)
-        root.setSpacing(8)
+        root.setContentsMargins(16, 14, 16, 14)
+        root.setSpacing(10)
 
         top = QHBoxLayout()
+        top.setSpacing(8)
         self.preset_combo = QComboBox(self)
         for item in presets.list():
             self.preset_combo.addItem(item["label"] or item["name"], item["name"])
@@ -85,40 +64,89 @@ class PresetEditorDialog(QDialog):
             self.preset_combo.setCurrentIndex(idx)
         self.preset_combo.currentIndexChanged.connect(self._load_current)
         top.addWidget(self.preset_combo, 1)
+
+        self.count_badge = QLabel("0 条术语", self)
+        self.count_badge.setObjectName("badge")
+        top.addWidget(self.count_badge)
+
         new_btn = QPushButton("+ 新建", self)
         new_btn.clicked.connect(self._new_preset)
         top.addWidget(new_btn)
+
         self.delete_preset_btn = QPushButton("删除预设", self)
+        self.delete_preset_btn.setObjectName("danger")
         self.delete_preset_btn.setToolTip("删除当前选中的整个预设文件")
         self.delete_preset_btn.clicked.connect(self._delete_preset)
         top.addWidget(self.delete_preset_btn)
         root.addLayout(top)
 
-        root.addWidget(QLabel("翻译术语对照表（Hy-MT3）", self))
-        self.table = QTableWidget(0, 2, self)
-        self.table.setHorizontalHeaderLabels(["原文术语", "中文译文"])
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        self.table.verticalHeader().hide()
-        # 整行选择：点任意单元格即选中整行，「删除选中行」直接可用
-        self.table.setSelectionBehavior(QTableWidget.SelectRows)
-        self.table.setSelectionMode(QTableWidget.ExtendedSelection)
-        root.addWidget(self.table, 3)
+        # Search + table actions
+        tools = QHBoxLayout()
+        tools.setSpacing(8)
+        self.search_input = QLineEdit(self)
+        self.search_input.setPlaceholderText("搜索原文 / 译文 / ASR 别名…")
+        self.search_input.setClearButtonEnabled(True)
+        self.search_input.textChanged.connect(self._apply_filter)
+        tools.addWidget(self.search_input, 1)
 
-        row_btns = QHBoxLayout()
         add_btn = QPushButton("+ 添加一行", self)
-        add_btn.clicked.connect(lambda: self.table.insertRow(self.table.rowCount()))
-        row_btns.addWidget(add_btn)
+        add_btn.clicked.connect(self._add_row)
+        tools.addWidget(add_btn)
+
         del_btn = QPushButton("删除选中行", self)
         del_btn.setToolTip("选中一行或多行后点击删除（Delete 键同效）")
         del_btn.clicked.connect(self._delete_selected)
-        row_btns.addWidget(del_btn)
-        row_btns.addStretch(1)
-        root.addLayout(row_btns)
+        tools.addWidget(del_btn)
+        root.addLayout(tools)
 
-        root.addWidget(QLabel("日语读音词表（Haas-ja，每行一条）", self))
+        sec1 = QLabel("翻译术语与听写纠错（Hy-MT3 对照 + Cohere 别名归一化）", self)
+        sec1.setProperty("class", "sectionTitle")
+        root.addWidget(sec1)
+
+        self.table = QTableWidget(0, 3, self)
+        self.table.setHorizontalHeaderLabels(
+            ["原文术语", "中文译文", "ASR 纠错别名（逗号分隔）"]
+        )
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.Interactive)
+        header.setSectionResizeMode(1, QHeaderView.Interactive)
+        header.setSectionResizeMode(2, QHeaderView.Stretch)
+        self.table.setColumnWidth(0, 175)
+        self.table.setColumnWidth(1, 155)
+        self.table.verticalHeader().hide()
+        self.table.verticalHeader().setDefaultSectionSize(34)
+        self.table.setAlternatingRowColors(True)
+        self.table.setShowGrid(False)
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.setSelectionMode(QTableWidget.ExtendedSelection)
+        self.table.itemChanged.connect(self._on_content_edited)
+        root.addWidget(self.table, 3)
+
+        kw_head = QHBoxLayout()
+        sec2 = QLabel("日语读音词表（Haas-ja，每行 写法=读音）", self)
+        sec2.setProperty("class", "sectionTitle")
+        kw_head.addWidget(sec2)
+        kw_head.addStretch(1)
+        self.kw_badge = QLabel("0 条读音", self)
+        self.kw_badge.setObjectName("badge")
+        kw_head.addWidget(self.kw_badge)
+        root.addLayout(kw_head)
+
         self.keywords = QPlainTextEdit(self)
-        self.keywords.setPlaceholderText("実況=じっきょう")
+        self.keywords.setPlaceholderText("実況=じっきょう（多读音逗号分隔，如 音骸=おんがい,エコー）")
+        self.keywords.textChanged.connect(self._on_content_edited)
         root.addWidget(self.keywords, 1)
+
+        self.lint_label = QLabel("✓ 词表校验通过", self)
+        self.lint_label.setObjectName("lintBar")
+        self.lint_label.setProperty("ok", "true")
+        self.lint_label.setWordWrap(True)
+        root.addWidget(self.lint_label)
+
+        self._lint_timer = QTimer(self)
+        self._lint_timer.setSingleShot(True)
+        self._lint_timer.setInterval(180)
+        self._lint_timer.timeout.connect(self._refresh_lint)
 
         bottom = QHBoxLayout()
         bottom.addStretch(1)
@@ -135,33 +163,82 @@ class PresetEditorDialog(QDialog):
 
     # ------------------------------------------------------------------ data
 
+    def _add_row(self) -> None:
+        if self.search_input.text().strip():
+            self.search_input.clear()
+        row = self.table.rowCount()
+        self.table.insertRow(row)
+        self.table.setCurrentCell(row, 0)
+        self.table.scrollToBottom()
+
     def _load_current(self) -> None:
         name = self.preset_combo.currentData()
         if not name or not self.presets.exists(name):
             return
-        preset = self.presets.get(name)
-        # keep aliases per (source,target) so table edits don't drop them
-        self._aliases_map = {
-            (str(g["source"]), str(g["target"])): list(g.get("aliases") or [])
-            for g in preset["glossary"]
-        }
-        self.table.setRowCount(0)
-        for item in preset["glossary"]:
-            row = self.table.rowCount()
-            self.table.insertRow(row)
-            self.table.setItem(row, 0, QTableWidgetItem(str(item["source"])))
-            self.table.setItem(row, 1, QTableWidgetItem(str(item["target"])))
-        self.keywords.setPlainText("\n".join(preset["asr_keywords"]))
+        self._loading = True
+        try:
+            preset = self.presets.get(name)
+            self.table.setRowCount(0)
+            for item in preset["glossary"]:
+                row = self.table.rowCount()
+                self.table.insertRow(row)
+                self.table.setItem(row, 0, QTableWidgetItem(str(item["source"])))
+                self.table.setItem(row, 1, QTableWidgetItem(str(item["target"])))
+                aliases = ", ".join(str(a) for a in (item.get("aliases") or []) if str(a).strip())
+                self.table.setItem(row, 2, QTableWidgetItem(aliases))
+            self.keywords.setPlainText("\n".join(preset["asr_keywords"]))
+        finally:
+            self._loading = False
+        self._apply_filter(self.search_input.text())
+        self._refresh_lint()
+
+    def _apply_filter(self, query: str) -> None:
+        needle = query.strip().lower()
+        for row in range(self.table.rowCount()):
+            if not needle:
+                self.table.setRowHidden(row, False)
+                continue
+            hit = False
+            for col in range(3):
+                it = self.table.item(row, col)
+                if it is not None and needle in it.text().lower():
+                    hit = True
+                    break
+            self.table.setRowHidden(row, not hit)
+
+    def _on_content_edited(self, *_args: Any) -> None:
+        if self._loading:
+            return
+        self._lint_timer.start()
+
+    def _refresh_lint(self) -> None:
+        glossary, keywords = self._collect()
+        self.count_badge.setText(f"{len(glossary)} 条术语")
+        self.kw_badge.setText(f"{len(keywords)} 条读音")
+        issues = lint_preset(glossary, keywords)
+        if not issues:
+            self.lint_label.setText("✓ 词表校验通过")
+            self.lint_label.setProperty("ok", "true")
+            self.lint_label.setToolTip("")
+        else:
+            head = issues[0].message
+            extra = f"（共 {len(issues)} 条提示，悬停查看全部）" if len(issues) > 1 else ""
+            self.lint_label.setText(f"⚠ {head} {extra}".strip())
+            self.lint_label.setProperty("ok", "false")
+            self.lint_label.setToolTip("\n".join(f"• {i.message}" for i in issues))
+        # Re-polish dynamic property styling
+        self.lint_label.style().unpolish(self.lint_label)
+        self.lint_label.style().polish(self.lint_label)
 
     def _delete_selected(self) -> None:
         rows = sorted({i.row() for i in self.table.selectedIndexes()}, reverse=True)
         if not rows and self.table.currentRow() >= 0:
-            rows = [self.table.currentRow()]  # 正在编辑的单元格所在行也可删
+            rows = [self.table.currentRow()]
         for row in rows:
             self.table.removeRow(row)
+        self._refresh_lint()
 
     def keyPressEvent(self, event: Any) -> None:
-        # Delete 键快捷删除选中行（焦点在表格且不在单元格编辑态时）
         if event.key() == Qt.Key_Delete and self.table.hasFocus():
             if self.table.state() != QTableWidget.EditingState:
                 self._delete_selected()
@@ -215,17 +292,18 @@ class PresetEditorDialog(QDialog):
 
     def _collect(self) -> tuple[list[dict], list[str]]:
         glossary = []
-        aliases_map = getattr(self, "_aliases_map", {})
         for row in range(self.table.rowCount()):
             src_item = self.table.item(row, 0)
             dst_item = self.table.item(row, 1)
+            alias_item = self.table.item(row, 2)
             src = (src_item.text() if src_item else "").strip()
             dst = (dst_item.text() if dst_item else "").strip()
-            if src and dst:  # 空白行自动忽略
-                entry: dict = {"source": src, "target": dst}
-                aliases = aliases_map.get((src, dst))
+            if src and dst:
+                entry: dict[str, Any] = {"source": src, "target": dst}
+                raw_aliases = alias_item.text() if alias_item else ""
+                aliases = [a.strip() for a in _ALIAS_SPLIT.split(raw_aliases) if a.strip()]
                 if aliases:
-                    entry["aliases"] = list(aliases)  # 保留原 aliases，不丢字段
+                    entry["aliases"] = aliases
                 glossary.append(entry)
         keywords = [
             line.strip()

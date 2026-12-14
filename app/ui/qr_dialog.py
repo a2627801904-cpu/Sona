@@ -14,11 +14,12 @@ import subprocess
 from typing import Any
 
 import qrcode
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QGuiApplication, QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -26,6 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.core.process_manager import _no_window_flags
+from app.ui.theme import dialog_qss
 
 log = logging.getLogger("livesub.qr")
 
@@ -108,12 +110,14 @@ class QrDialog(QDialog):
     def __init__(self, port: int, auth_token: str = "", parent: Any = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("手机配对")
+        self.setStyleSheet(dialog_qss())
         self.setMinimumWidth(420)
         self.port = port
         self.auth_token = auth_token
         self.addresses = list_ipv4()
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 14, 16, 14)
         layout.setSpacing(10)
 
         self.ip_combo = QComboBox(self)
@@ -125,9 +129,14 @@ class QrDialog(QDialog):
         layout.addWidget(QLabel("选择手机可访问的局域网地址：", self))
         layout.addWidget(self.ip_combo)
 
-        self.qr_label = QLabel(self)
+        qr_card = QFrame(self)
+        qr_card.setObjectName("qrCard")
+        qr_layout = QVBoxLayout(qr_card)
+        qr_layout.setContentsMargins(8, 8, 8, 8)
+        self.qr_label = QLabel(qr_card)
         self.qr_label.setAlignment(Qt.AlignCenter)
-        layout.addWidget(self.qr_label)
+        qr_layout.addWidget(self.qr_label)
+        layout.addWidget(qr_card, 0, Qt.AlignCenter)
 
         self.url_label = QLabel(self)
         self.url_label.setAlignment(Qt.AlignCenter)
@@ -136,14 +145,15 @@ class QrDialog(QDialog):
         layout.addWidget(self.url_label)
 
         buttons = QHBoxLayout()
-        copy_url = QPushButton("复制网页地址", self)
-        copy_url.clicked.connect(self._copy_url)
-        copy_api = QPushButton("复制接口 Base URL", self)
-        copy_api.clicked.connect(self._copy_api)
+        self.copy_url_btn = QPushButton("复制网页地址", self)
+        self.copy_url_btn.clicked.connect(self._copy_url)
+        self.copy_api_btn = QPushButton("复制接口 Base URL", self)
+        self.copy_api_btn.clicked.connect(self._copy_api)
         close = QPushButton("关闭", self)
+        close.setObjectName("primary")
         close.clicked.connect(self.accept)
-        buttons.addWidget(copy_url)
-        buttons.addWidget(copy_api)
+        buttons.addWidget(self.copy_url_btn)
+        buttons.addWidget(self.copy_api_btn)
         buttons.addWidget(close)
         layout.addLayout(buttons)
 
@@ -152,13 +162,20 @@ class QrDialog(QDialog):
             token_row.addWidget(QLabel("访问口令：", self))
             token_label = QLabel(auth_token, self)
             token_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            token_row.addWidget(token_label)
+            token_row.addWidget(token_label, 1)
             copy_token = QPushButton("复制", self)
-            copy_token.clicked.connect(lambda: QGuiApplication.clipboard().setText(auth_token))
+            copy_token.clicked.connect(
+                lambda: self._copy_with_feedback(copy_token, auth_token, "复制")
+            )
             token_row.addWidget(copy_token)
             layout.addLayout(token_row)
 
         self._refresh()
+
+    def _copy_with_feedback(self, button: QPushButton, text: str, orig: str) -> None:
+        QGuiApplication.clipboard().setText(text)
+        button.setText("已复制 ✓")
+        QTimer.singleShot(1500, lambda: button.setText(orig))
 
     # ------------------------------------------------------------------ urls
 
@@ -177,7 +194,7 @@ class QrDialog(QDialog):
         self.url_label.setText(url)
 
     def _copy_url(self) -> None:
-        QGuiApplication.clipboard().setText(self.web_url)
+        self._copy_with_feedback(self.copy_url_btn, self.web_url, "复制网页地址")
 
     def _copy_api(self) -> None:
-        QGuiApplication.clipboard().setText(self.api_base)
+        self._copy_with_feedback(self.copy_api_btn, self.api_base, "复制接口 Base URL")
