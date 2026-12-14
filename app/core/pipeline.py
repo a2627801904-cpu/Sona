@@ -219,18 +219,23 @@ class LivePipeline:
 
     async def stop(self) -> None:
         self._stop.set()
-        if self._capture is not None:
-            self._capture.stop()
-            self._capture = None
+        capture = self._capture
+        self._capture = None
         inflight = list(self._inflight_mt)
         self.reset_stream_state()
         for task in [*self._tasks, *inflight]:
             task.cancel()
+        stop_capture = asyncio.to_thread(capture.stop) if capture is not None else None
         for task in [*self._tasks, *inflight]:
             try:
                 await task
             except asyncio.CancelledError:
                 pass
+        if stop_capture is not None:
+            try:
+                await stop_capture
+            except Exception:  # noqa: BLE001
+                log.debug("capture stop failed", exc_info=True)
         self._tasks = []
         self._vad_exec.shutdown(wait=False)
 

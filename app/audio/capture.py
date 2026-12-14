@@ -253,7 +253,7 @@ class LoopbackCapture:
         # （否则退出链被拖到 ~5.3s，超过 3s 验收线）
         self._close()
         if self._thread is not None:
-            self._thread.join(timeout=2)
+            self._thread.join(timeout=0.5)
 
 
 class FileCapture:

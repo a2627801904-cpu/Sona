@@ -49,9 +49,9 @@ def _uvicorn_config(app: Any, args: argparse.Namespace, ctx: AppContext) -> uvic
         log_level="warning",
         access_log=False,
         log_config=None,
-        # P1-15: never wait forever on a live phone WebSocket during shutdown;
-        # uvicorn cancels remaining tasks after this grace period.
-        timeout_graceful_shutdown=2,
+        # P1-15: never wait forever on a live phone WebSocket or keep-alive HTTP
+        # connection during shutdown; uvicorn cancels remaining tasks after this grace period.
+        timeout_graceful_shutdown=1,
     )
 
 
@@ -116,15 +116,24 @@ def print_event(event: dict[str, Any]) -> None:
 
 async def shutdown(ctx: AppContext) -> None:
     log.info("shutting down")
-    if ctx.pipeline is not None:
-        await ctx.pipeline.stop()
-    # Each close is independent: one failure must not skip engine cleanup.
-    for closer in (ctx.asr.close, ctx.mt.close):
-        try:
-            await closer()
-        except Exception:  # noqa: BLE001
-            log.exception("client close failed")
-    await ctx.processes.stop()
+
+    async def _close_clients() -> None:
+        for closer in (ctx.asr.close, ctx.mt.close):
+            try:
+                await closer()
+            except Exception:  # noqa: BLE001
+                log.exception("client close failed")
+
+    async def _stop_pipeline() -> None:
+        if ctx.pipeline is not None:
+            await ctx.pipeline.stop()
+
+    await asyncio.gather(
+        _stop_pipeline(),
+        _close_clients(),
+        ctx.processes.stop(),
+        return_exceptions=True,
+    )
     log.info("all child processes released")
 
 
@@ -197,17 +206,22 @@ async def run_desktop_backend(ctx: AppContext, args: argparse.Namespace) -> None
 
     await ctx.stop_event.wait()  # type: ignore[attr-defined]
     server.should_exit = True
-    await ctx.hub.close_all()
-    try:
-        await serve
-    except Exception:  # noqa: BLE001
-        log.exception("gateway stopped with an error")
     boot.cancel()
-    try:
-        await boot
-    except (asyncio.CancelledError, Exception):  # noqa: BLE001
-        pass
-    await shutdown(ctx)
+    await ctx.hub.close_all()
+
+    async def _stop_server() -> None:
+        try:
+            await serve
+        except Exception:  # noqa: BLE001
+            log.exception("gateway stopped with an error")
+
+    async def _stop_boot() -> None:
+        try:
+            await boot
+        except (asyncio.CancelledError, Exception):  # noqa: BLE001
+            pass
+
+    await asyncio.gather(_stop_server(), _stop_boot(), shutdown(ctx))
 
 
 def _loop_worker(

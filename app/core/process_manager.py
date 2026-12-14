@@ -184,6 +184,10 @@ class JobObject:
         if not self._kernel32.AssignProcessToJobObject(self._handle, int(proc._handle)):  # noqa: SLF001
             log.warning("AssignProcessToJobObject failed: %s", ctypes.get_last_error())
 
+    @property
+    def closed(self) -> bool:
+        return self._handle is None
+
     def close(self) -> None:
         with self._close_lock:
             if self._handle is not None:
@@ -239,6 +243,12 @@ class _Engine:
                 return
             self.proc = None
             pid = proc.pid
+            if proc.poll() is None and self.job.closed:
+                # JobObject.close() already sent kernel termination; brief wait avoids spawning taskkill.exe.
+                try:
+                    proc.wait(timeout=0.2)
+                except subprocess.TimeoutExpired:
+                    pass
             if proc.poll() is None:
                 _kill_tree(pid)
                 try:
@@ -649,12 +659,12 @@ class ProcessManager:
                     pass
         self._watchdog_task = None
         self._switch_task = None
+        self._job.close()
         await asyncio.gather(
             asyncio.to_thread(self._asr.kill),
             asyncio.to_thread(self._mt.kill),
             return_exceptions=True,
         )
-        self._job.close()
         self.asr_state = ASRState.STOPPED
         self.mt_ready = False
         if not self._client.is_closed:
