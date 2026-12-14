@@ -24,8 +24,10 @@ from typing import Any
 from PySide6.QtCore import (
     QEasingCurve,
     QPoint,
+    QPointF,
     QPropertyAnimation,
     QRect,
+    QSize,
     Qt,
     QTimer,
     Signal,
@@ -45,6 +47,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QFrame,
+    QGraphicsOpacityEffect,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -62,14 +65,17 @@ from app.ui.theme import (
     SUB_DST_DRAFT,
     SUB_DST_FINAL,
     SUB_HINT,
+    SUB_LIVE_DOT,
     SUB_OUTLINE,
     SUB_PENDING,
     SUB_SHADOW,
     SUB_SRC_DRAFT,
     SUB_SRC_FINAL,
     WARN,
+    AppleToggleSwitch,
     dock_qss,
     make_subtitle_font,
+    make_symbol_icon,
     popover_qss,
     status_dot_style,
     toast_qss,
@@ -92,9 +98,9 @@ PENDING_COLOR = SUB_PENDING
 DRAFT_SRC_COLOR = SUB_SRC_DRAFT
 DRAFT_DST_COLOR = SUB_DST_DRAFT
 OUTLINE_COLOR = SUB_OUTLINE
-PADDING = 14
-ENTRY_GAP = 14
-LINE_LEADING = 3
+PADDING = 16
+ENTRY_GAP = 16
+LINE_LEADING = 4
 RESIZE_MARGIN = 9
 
 LEAVE_DEBOUNCE_MS = 350
@@ -188,8 +194,8 @@ class SubtitleCanvas(QWidget):
     """Renders recent subtitle entries with dual-layer shadow, outline & HiDPI cache."""
 
     _LINE_CACHE_MAX = 32
-    _ENTER_ANIM_SEC = 0.14
-    _TR_FADE_SEC = 0.16
+    _ENTER_ANIM_SEC = 0.18
+    _TR_FADE_SEC = 0.18
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -221,6 +227,8 @@ class SubtitleCanvas(QWidget):
             uid = entry.get("id")
             active_ids.add(uid)
             has_tr = bool(entry.get("translation"))
+            if entry.get("is_draft"):
+                need_anim = True
             anim = self._anim.get(uid)
             if anim is None:
                 self._anim[uid] = {
@@ -246,14 +254,15 @@ class SubtitleCanvas(QWidget):
 
     def _tick_anim(self) -> None:
         now = time.monotonic()
-        still_running = False
-        for anim in self._anim.values():
-            if (now - anim["enter_t"]) < self._ENTER_ANIM_SEC:
-                still_running = True
-                break
-            if anim["tr_t"] > 0.0 and (now - anim["tr_t"]) < self._TR_FADE_SEC:
-                still_running = True
-                break
+        still_running = any(bool(e.get("is_draft")) for e in self._entries)
+        if not still_running:
+            for anim in self._anim.values():
+                if (now - anim["enter_t"]) < self._ENTER_ANIM_SEC:
+                    still_running = True
+                    break
+                if anim["tr_t"] > 0.0 and (now - anim["tr_t"]) < self._TR_FADE_SEC:
+                    still_running = True
+                    break
         if not still_running:
             self._anim_timer.stop()
         self.update()
@@ -333,10 +342,16 @@ class SubtitleCanvas(QWidget):
         rect = self.rect()
         if self.background_opacity > 0.001:
             alpha = int(255 * self.background_opacity)
-            painter.setBrush(QColor(11, 13, 17, alpha))
-            border_alpha = min(32, int(48 * self.background_opacity))
-            painter.setPen(QPen(QColor(255, 255, 255, border_alpha), 1))
-            painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 12, 12)
+            # Concentric dark glass plate: neutral dark fill + outer edge + inner specular rim
+            painter.setBrush(QColor(16, 16, 18, alpha))
+            outer_edge = min(95, int(130 * self.background_opacity))
+            painter.setPen(QPen(QColor(0, 0, 0, outer_edge), 1))
+            painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 16, 16)
+
+            rim_alpha = min(40, int(62 * self.background_opacity))
+            painter.setBrush(Qt.NoBrush)
+            painter.setPen(QPen(QColor(255, 255, 255, rim_alpha), 1))
+            painter.drawRoundedRect(rect.adjusted(2, 2, -2, -2), 15, 15)
 
         src_font, dst_font = self._fonts()
         src_metrics = QFontMetrics(src_font)
@@ -351,21 +366,24 @@ class SubtitleCanvas(QWidget):
             ) + ENTRY_GAP
 
         now = time.monotonic()
-        for entry in reversed(self._entries):
+        for rev_idx, entry in enumerate(reversed(self._entries)):
             draft = bool(entry.get("is_draft"))
             anim = self._anim.get(entry.get("id"))
+            # Apple Live Captions focus hierarchy: newest sentence leads at 1.0,
+            # earlier context softly recedes to 0.72 so eyes lock effortlessly.
+            entry_focus = 1.0 if rev_idx == 0 else 0.72
             dy = 0
             tr_alpha = 1.0
             if anim is not None:
                 ep = min(1.0, max(0.0, (now - anim["enter_t"]) / self._ENTER_ANIM_SEC))
                 if ep < 1.0:
-                    eased = 1.0 - (1.0 - ep) ** 3
-                    dy = int(round((1.0 - eased) * 4.0))
+                    eased = 1.0 - (1.0 - ep) ** 5
+                    dy = int(round((1.0 - eased) * 5.0))
                 if anim["tr_t"] > 0.0:
                     tp = min(1.0, max(0.0, (now - anim["tr_t"]) / self._TR_FADE_SEC))
                     if tp < 1.0:
                         eased_t = 1.0 - (1.0 - tp) ** 2
-                        tr_alpha = 0.35 + 0.65 * eased_t
+                        tr_alpha = 0.45 + 0.55 * eased_t
 
             if self.display_mode != "source":
                 text = entry.get("translation") or "…"
@@ -376,18 +394,39 @@ class SubtitleCanvas(QWidget):
                 y -= self._draw_text(
                     painter, text, rect.left() + PADDING, y + dy,
                     dst_font, color, max_width, align_center=True, rect=rect,
-                    opacity=tr_alpha,
+                    opacity=entry_focus * tr_alpha,
                 )
                 # breathing room between the translation and its source line
                 y -= 2
             if self.display_mode != "translation":
                 source = entry.get("source", "")
                 if source:
-                    y -= self._draw_text(
+                    src_h = self._draw_text(
                         painter, source, rect.left() + PADDING, y + dy,
                         src_font, DRAFT_SRC_COLOR if draft else SOURCE_COLOR,
                         max_width, align_center=True, rect=rect,
+                        opacity=entry_focus,
                     )
+                    if draft:
+                        # Subtle Apple-blue breathing live indicator dot beside active draft
+                        first_line = _wrapped(source, src_metrics, max_width)[0]
+                        lw = src_metrics.horizontalAdvance(first_line)
+                        dot_x = max(
+                            rect.left() + 8.0,
+                            rect.left() + PADDING + (max_width - lw) / 2.0 - 11.0,
+                        )
+                        dot_y = (y + dy) - src_h + src_metrics.height() / 2.0
+                        pulse = 0.42 + 0.56 * (0.5 + 0.5 * math.sin(now * 5.2))
+                        dot_color = QColor(
+                            SUB_LIVE_DOT.red(),
+                            SUB_LIVE_DOT.green(),
+                            SUB_LIVE_DOT.blue(),
+                            int(255 * pulse * entry_focus),
+                        )
+                        painter.setPen(Qt.NoPen)
+                        painter.setBrush(dot_color)
+                        painter.drawEllipse(QPointF(dot_x, dot_y), 2.5, 2.5)
+                    y -= src_h
             y -= ENTRY_GAP
 
     def _render_line_pixmap(
@@ -496,6 +535,9 @@ class Toast(QWidget):
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.hide)
+        self._fade = QPropertyAnimation(self, b"windowOpacity", self)
+        self._fade.setDuration(140)
+        self._fade.setEasingCurve(QEasingCurve.OutCubic)
 
     def show_text(self, text: str, above: QWidget, msec: int = 1500) -> None:
         self._label.setText(text)
@@ -504,10 +546,15 @@ class Toast(QWidget):
         geo = above.geometry()
         self.move(
             geo.center().x() - self.width() // 2,
-            max(0, geo.top() - self.height() - 8),
+            max(0, geo.top() - self.height() - 10),
         )
+        self._fade.stop()
+        self.setWindowOpacity(0.0)
         self.show()
         self._apply_click_through()
+        self._fade.setStartValue(0.0)
+        self._fade.setEndValue(1.0)
+        self._fade.start()
         self._timer.start(msec)
 
     def _apply_click_through(self) -> None:
@@ -604,13 +651,13 @@ class SubtitleOverlay(QWidget):
         self._build_popover(modes, presets, devices)
         self.toast = Toast()
 
-        # Zero-clutter live HUD: 100% invisible when idle; on hover a slim
-        # Micro-Dock reveals top-right with instant actions + the 24px ⚙ gear.
+        # Dynamic Island hover capsule: 100% invisible when idle; on hover a
+        # monochrome SF-inspired vector icon pill floats effortlessly top-right.
         self.hover_dock = QFrame(self)
         self.hover_dock.setObjectName("hoverDock")
         self.hover_dock.setStyleSheet(dock_qss())
         dock_layout = QHBoxLayout(self.hover_dock)
-        dock_layout.setContentsMargins(7, 3, 5, 3)
+        dock_layout.setContentsMargins(9, 4, 6, 4)
         dock_layout.setSpacing(4)
 
         self.dock_status_dot = QLabel("", self.hover_dock)
@@ -619,33 +666,59 @@ class SubtitleOverlay(QWidget):
         self.dock_status_dot.setStyleSheet(status_dot_style(WARN))
         dock_layout.addWidget(self.dock_status_dot)
 
-        self.dock_pause_btn = QPushButton("❚❚", self.hover_dock)
+        sep1 = QFrame(self.hover_dock)
+        sep1.setProperty("class", "dockSep")
+        dock_layout.addWidget(sep1)
+
+        icon_sz = QSize(14, 14)
+        self.dock_pause_btn = QPushButton("", self.hover_dock)
+        self.dock_pause_btn.setIcon(make_symbol_icon("pause"))
+        self.dock_pause_btn.setIconSize(icon_sz)
         self.dock_pause_btn.setToolTip("暂停/恢复监听 (Ctrl+Alt+P)")
         self.dock_pause_btn.clicked.connect(self._toggle_pause)
         dock_layout.addWidget(self.dock_pause_btn)
 
-        self.dock_copy_btn = QPushButton("复制", self.hover_dock)
+        self.dock_copy_btn = QPushButton("", self.hover_dock)
+        self.dock_copy_btn.setIcon(make_symbol_icon("copy"))
+        self.dock_copy_btn.setIconSize(icon_sz)
         self.dock_copy_btn.setToolTip("复制最新一句字幕")
         self.dock_copy_btn.clicked.connect(self._copy_latest_subtitle)
         dock_layout.addWidget(self.dock_copy_btn)
 
-        self.dock_term_btn = QPushButton("+词", self.hover_dock)
+        self.dock_term_btn = QPushButton("", self.hover_dock)
+        self.dock_term_btn.setIcon(make_symbol_icon("plus"))
+        self.dock_term_btn.setIconSize(icon_sz)
         self.dock_term_btn.setToolTip("快速将错词加入当前术语表")
         self.dock_term_btn.clicked.connect(self._open_quick_term)
         dock_layout.addWidget(self.dock_term_btn)
 
-        self.dock_lock_btn = QPushButton("穿透", self.hover_dock)
+        self.dock_lock_btn = QPushButton("", self.hover_dock)
         self.dock_lock_btn.setCheckable(True)
+        self.dock_lock_btn.setIcon(make_symbol_icon("unlock"))
+        self.dock_lock_btn.setIconSize(icon_sz)
         self.dock_lock_btn.setToolTip("开启鼠标穿透 (Ctrl+Alt+T)")
         self.dock_lock_btn.clicked.connect(self.toggle_click_through)
         dock_layout.addWidget(self.dock_lock_btn)
 
-        self.settings_button = QPushButton("⚙", self.hover_dock)
+        sep2 = QFrame(self.hover_dock)
+        sep2.setProperty("class", "dockSep")
+        dock_layout.addWidget(sep2)
+
+        self.settings_button = QPushButton("", self.hover_dock)
         self.settings_button.setObjectName("gear")
         self.settings_button.setFixedSize(24, 24)
-        self.settings_button.setToolTip("设置")
+        self.settings_button.setIcon(make_symbol_icon("gear"))
+        self.settings_button.setIconSize(icon_sz)
+        self.settings_button.setToolTip("控制中心")
         self.settings_button.clicked.connect(self._toggle_popover)
         dock_layout.addWidget(self.settings_button)
+
+        self._dock_opacity = QGraphicsOpacityEffect(self.hover_dock)
+        self._dock_opacity.setOpacity(1.0)
+        self.hover_dock.setGraphicsEffect(self._dock_opacity)
+        self._dock_fade = QPropertyAnimation(self._dock_opacity, b"opacity", self)
+        self._dock_fade.setDuration(140)
+        self._dock_fade.setEasingCurve(QEasingCurve.OutCubic)
 
         self.hover_dock.adjustSize()
         self.hover_dock.hide()
@@ -692,14 +765,15 @@ class SubtitleOverlay(QWidget):
 
     def _build_popover(self, modes: list[tuple[str, str]],
                        presets: list[tuple[str, str]], devices: list[str]) -> None:
-        """Sectioned popover with live status header and numeric slider readouts."""
-        self.popover.setMinimumWidth(348)
+        """macOS Control Center style popover with grouped inset cards & iOS toggle."""
+        self.popover.setMinimumWidth(358)
         root = QVBoxLayout(self.popover)
-        root.setContentsMargins(14, 12, 14, 12)
+        root.setContentsMargins(16, 14, 16, 14)
         root.setSpacing(10)
 
-        # Header: semantic status dot + summary + latency pill + retry button
+        # Header: semantic status dot + summary + tabular latency + retry pill
         status_row = QHBoxLayout()
+        status_row.setContentsMargins(2, 0, 2, 2)
         status_row.setSpacing(8)
         self.status_dot = QLabel("", self.popover)
         self.status_dot.setFixedSize(8, 8)
@@ -721,137 +795,171 @@ class SubtitleOverlay(QWidget):
         status_row.addWidget(self.retry_button)
         root.addLayout(status_row)
 
-        div0 = QFrame(self.popover)
-        div0.setProperty("class", "divider")
-        root.addWidget(div0)
+        # Control Center 2-tile hero actions
+        hero_row = QHBoxLayout()
+        hero_row.setSpacing(9)
+        self.pause_button = QPushButton("暂停监听", self.popover)
+        self.pause_button.setProperty("class", "heroTile")
+        self.pause_button.setIcon(make_symbol_icon("pause"))
+        self.pause_button.setIconSize(QSize(14, 14))
+        self.pause_button.clicked.connect(self._toggle_pause)
+        hero_row.addWidget(self.pause_button, 1)
 
-        # Section 1: Engine & Terms
-        sec1 = QLabel("引擎与术语", self.popover)
+        self.click_button = QPushButton("鼠标穿透", self.popover)
+        self.click_button.setProperty("class", "heroTile")
+        self.click_button.setCheckable(True)
+        self.click_button.setIcon(make_symbol_icon("unlock"))
+        self.click_button.setIconSize(QSize(14, 14))
+        self.click_button.clicked.connect(self.toggle_click_through)
+        hero_row.addWidget(self.click_button, 1)
+        root.addLayout(hero_row)
+
+        # Group Card 1: Engine & Terms
+        sec1 = QLabel("识别与术语", self.popover)
         sec1.setProperty("class", "sectionTitle")
         root.addWidget(sec1)
 
-        quick_row = QHBoxLayout()
-        quick_row.setSpacing(8)
-        self.pause_button = QPushButton("暂停监听", self.popover)
-        self.pause_button.clicked.connect(self._toggle_pause)
-        quick_row.addWidget(self.pause_button, 1)
-
-        self.click_button = QPushButton("鼠标穿透", self.popover)
-        self.click_button.setCheckable(True)
-        self.click_button.clicked.connect(self.toggle_click_through)
-        quick_row.addWidget(self.click_button, 1)
-        root.addLayout(quick_row)
+        card1 = QFrame(self.popover)
+        card1.setProperty("class", "groupCard")
+        c1_lay = QVBoxLayout(card1)
+        c1_lay.setContentsMargins(12, 10, 12, 10)
+        c1_lay.setSpacing(9)
 
         g1 = QGridLayout()
         g1.setHorizontalSpacing(8)
-        g1.setVerticalSpacing(7)
-        g1.addWidget(QLabel("模型", self.popover), 0, 0)
-        self.mode_combo = _Combo(self, self.popover)
+        g1.setVerticalSpacing(8)
+        g1.addWidget(QLabel("模型", card1), 0, 0)
+        self.mode_combo = _Combo(self, card1)
         for key, label in modes:
             self.mode_combo.addItem(label, key)
         self.mode_combo.currentIndexChanged.connect(self._mode_changed)
         g1.addWidget(self.mode_combo, 0, 1, 1, 2)
 
-        g1.addWidget(QLabel("预设", self.popover), 1, 0)
-        self.preset_combo = _Combo(self, self.popover)
+        g1.addWidget(QLabel("预设", card1), 1, 0)
+        self.preset_combo = _Combo(self, card1)
         for key, label in presets:
             self.preset_combo.addItem(label, key)
         self.preset_combo.currentIndexChanged.connect(self._preset_changed)
         g1.addWidget(self.preset_combo, 1, 1)
-        self.edit_terms_button = QPushButton("编辑术语", self.popover)
+        self.edit_terms_button = QPushButton("编辑术语", card1)
         self.edit_terms_button.clicked.connect(self._open_preset_editor)
         g1.addWidget(self.edit_terms_button, 1, 2)
+        c1_lay.addLayout(g1)
 
-        self.streaming_check = QPushButton("流式出字", self.popover)
-        self.streaming_check.setCheckable(True)
+        c1_div = QFrame(card1)
+        c1_div.setProperty("class", "rowDivider")
+        c1_lay.addWidget(c1_div)
+
+        stream_row = QHBoxLayout()
+        stream_row.setContentsMargins(0, 1, 0, 0)
+        stream_lbl = QLabel("流式实时出字", card1)
+        stream_lbl.setProperty("class", "rowLabel")
+        stream_row.addWidget(stream_lbl, 1)
+        self.streaming_check = AppleToggleSwitch(card1)
         self.streaming_check.setChecked(bool(self.state.get("streaming_enabled", True)))
         self.streaming_check.clicked.connect(self._streaming_toggled)
-        g1.addWidget(self.streaming_check, 2, 1, 1, 2)
-        root.addLayout(g1)
+        stream_row.addWidget(self.streaming_check)
+        c1_lay.addLayout(stream_row)
+        root.addWidget(card1)
 
-        div1 = QFrame(self.popover)
-        div1.setProperty("class", "divider")
-        root.addWidget(div1)
-
-        # Section 2: Subtitle Appearance
+        # Group Card 2: Subtitle Appearance
         sec2 = QLabel("字幕外观", self.popover)
         sec2.setProperty("class", "sectionTitle")
         root.addWidget(sec2)
 
-        g2 = QGridLayout()
-        g2.setHorizontalSpacing(8)
-        g2.setVerticalSpacing(7)
-        g2.addWidget(QLabel("显示", self.popover), 0, 0)
-        self.display_combo = _Combo(self, self.popover)
+        card2 = QFrame(self.popover)
+        card2.setProperty("class", "groupCard")
+        c2_lay = QVBoxLayout(card2)
+        c2_lay.setContentsMargins(12, 10, 12, 10)
+        c2_lay.setSpacing(9)
+
+        top2 = QHBoxLayout()
+        top2.setSpacing(8)
+        top2.addWidget(QLabel("显示", card2))
+        self.display_combo = _Combo(self, card2)
         for key, label in (("bilingual", "双语"), ("source", "仅原文"), ("translation", "仅译文")):
             self.display_combo.addItem(label, key)
         self.display_combo.currentIndexChanged.connect(self._display_changed)
-        g2.addWidget(self.display_combo, 0, 1)
+        top2.addWidget(self.display_combo, 1)
 
-        g2.addWidget(QLabel("行数", self.popover), 0, 2)
-        self.lines_combo = _Combo(self, self.popover)
+        top2.addWidget(QLabel("行数", card2))
+        self.lines_combo = _Combo(self, card2)
         for count in (1, 2, 3):
             self.lines_combo.addItem(f"{count} 条", count)
         self.lines_combo.currentIndexChanged.connect(self._lines_changed)
-        g2.addWidget(self.lines_combo, 0, 3)
+        top2.addWidget(self.lines_combo, 1)
+        c2_lay.addLayout(top2)
 
-        g2.addWidget(QLabel("底框", self.popover), 1, 0)
-        self.opacity_slider = QSlider(Qt.Horizontal, self.popover)
+        c2_div = QFrame(card2)
+        c2_div.setProperty("class", "rowDivider")
+        c2_lay.addWidget(c2_div)
+
+        g2 = QGridLayout()
+        g2.setHorizontalSpacing(10)
+        g2.setVerticalSpacing(9)
+        g2.addWidget(QLabel("底框", card2), 0, 0)
+        self.opacity_slider = QSlider(Qt.Horizontal, card2)
         self.opacity_slider.setRange(0, 85)
         self.opacity_slider.valueChanged.connect(self._opacity_changed)
-        g2.addWidget(self.opacity_slider, 1, 1, 1, 2)
-        self.opacity_value_label = QLabel("35%", self.popover)
+        g2.addWidget(self.opacity_slider, 0, 1)
+        self.opacity_value_label = QLabel("35%", card2)
         self.opacity_value_label.setProperty("class", "monoValue")
         self.opacity_value_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.opacity_value_label.setFixedWidth(40)
-        g2.addWidget(self.opacity_value_label, 1, 3)
+        g2.addWidget(self.opacity_value_label, 0, 2)
 
-        g2.addWidget(QLabel("字号", self.popover), 2, 0)
-        self.font_slider = QSlider(Qt.Horizontal, self.popover)
+        g2.addWidget(QLabel("字号", card2), 1, 0)
+        self.font_slider = QSlider(Qt.Horizontal, card2)
         self.font_slider.setRange(14, 40)
         self.font_slider.valueChanged.connect(self._font_changed)
-        g2.addWidget(self.font_slider, 2, 1, 1, 2)
-        self.font_value_label = QLabel("22px", self.popover)
+        g2.addWidget(self.font_slider, 1, 1)
+        self.font_value_label = QLabel("22px", card2)
         self.font_value_label.setProperty("class", "monoValue")
         self.font_value_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.font_value_label.setFixedWidth(40)
-        g2.addWidget(self.font_value_label, 2, 3)
+        g2.addWidget(self.font_value_label, 1, 2)
 
-        g2.addWidget(QLabel("VAD", self.popover), 3, 0)
-        self.vad_slider = QSlider(Qt.Horizontal, self.popover)
+        g2.addWidget(QLabel("VAD", card2), 2, 0)
+        self.vad_slider = QSlider(Qt.Horizontal, card2)
         self.vad_slider.setRange(20, 90)
         self.vad_slider.valueChanged.connect(self._vad_changed)
-        g2.addWidget(self.vad_slider, 3, 1, 1, 2)
-        self.vad_value_label = QLabel("0.55", self.popover)
+        g2.addWidget(self.vad_slider, 2, 1)
+        self.vad_value_label = QLabel("0.55", card2)
         self.vad_value_label.setProperty("class", "monoValue")
         self.vad_value_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.vad_value_label.setFixedWidth(40)
-        g2.addWidget(self.vad_value_label, 3, 3)
-        root.addLayout(g2)
+        g2.addWidget(self.vad_value_label, 2, 2)
+        c2_lay.addLayout(g2)
+        root.addWidget(card2)
 
-        div2 = QFrame(self.popover)
-        div2.setProperty("class", "divider")
-        root.addWidget(div2)
-
-        # Section 3: Audio & Companion
+        # Group Card 3: Audio & Companion
         sec3 = QLabel("音频与副屏", self.popover)
         sec3.setProperty("class", "sectionTitle")
         root.addWidget(sec3)
 
+        card3 = QFrame(self.popover)
+        card3.setProperty("class", "groupCard")
+        c3_lay = QVBoxLayout(card3)
+        c3_lay.setContentsMargins(12, 10, 12, 10)
+        c3_lay.setSpacing(8)
+
         dev_row = QHBoxLayout()
         dev_row.setSpacing(8)
-        dev_row.addWidget(QLabel("设备", self.popover))
-        self.device_combo = _Combo(self, self.popover)
+        dev_row.addWidget(QLabel("设备", card3))
+        self.device_combo = _Combo(self, card3)
         self.device_combo.addItem("默认内录设备", "")
         for name in devices:
             self.device_combo.addItem(name, name)
         self.device_combo.currentIndexChanged.connect(self._device_changed)
         dev_row.addWidget(self.device_combo, 1)
-        root.addLayout(dev_row)
+        c3_lay.addLayout(dev_row)
 
-        self.pair_button = QPushButton("手机配对二维码", self.popover)
+        self.pair_button = QPushButton("手机配对二维码", card3)
+        self.pair_button.setIcon(make_symbol_icon("qr"))
+        self.pair_button.setIconSize(QSize(14, 14))
         self.pair_button.clicked.connect(self._open_pair)
-        root.addWidget(self.pair_button)
+        c3_lay.addWidget(self.pair_button)
+        root.addWidget(card3)
 
         self.popover.adjustSize()
 
@@ -1190,8 +1298,13 @@ class SubtitleOverlay(QWidget):
             self.streaming_check.blockSignals(False)
 
         self.pause_button.setText("恢复监听" if self._paused else "暂停监听")
-        self.dock_pause_btn.setText("▶" if self._paused else "❚❚")
+        pause_icon = make_symbol_icon("play" if self._paused else "pause")
+        self.pause_button.setIcon(pause_icon)
+        self.dock_pause_btn.setIcon(pause_icon)
         self.click_button.setText("退出穿透" if self._click_through else "鼠标穿透")
+        lock_icon = make_symbol_icon("lock" if self._click_through else "unlock")
+        self.click_button.setIcon(lock_icon)
+        self.dock_lock_btn.setIcon(lock_icon)
         self.dock_lock_btn.setChecked(self._click_through)
 
         # 唯一允许的画布小字：引擎加载期间一行「加载中...」；
@@ -1470,6 +1583,9 @@ class SubtitleOverlay(QWidget):
 
         self.click_button.setChecked(enabled)
         self.click_button.setText("退出穿透" if enabled else "鼠标穿透")
+        lock_icon = make_symbol_icon("lock" if enabled else "unlock")
+        self.click_button.setIcon(lock_icon)
+        self.dock_lock_btn.setIcon(lock_icon)
         self.dock_lock_btn.setChecked(enabled)
         self.state.set("click_through", enabled)
         if enabled:
@@ -1558,10 +1674,17 @@ class SubtitleOverlay(QWidget):
         if self._click_through:
             return
         self._leave_timer.stop()
+        was_visible = self.hover_dock.isVisible()
         self._hover = True
         self._position_dock()
         self.hover_dock.show()
         self.hover_dock.raise_()
+        if not was_visible:
+            self._dock_fade.stop()
+            self._dock_opacity.setOpacity(0.0)
+            self._dock_fade.setStartValue(0.0)
+            self._dock_fade.setEndValue(1.0)
+            self._dock_fade.start()
         self.wake()
         self.update()
         super().enterEvent(event)
@@ -1682,6 +1805,8 @@ class SubtitleOverlay(QWidget):
         self._save_geometry()
         self.hotkeys.unregister_all()
         self.canvas._anim_timer.stop()
+        self._dock_fade.stop()
+        self.toast._fade.stop()
         if self._quick_term_dialog is not None:
             self._quick_term_dialog.close()
         self.popover.hide()
@@ -1692,6 +1817,8 @@ class SubtitleOverlay(QWidget):
     def shutdown(self) -> None:
         self.hotkeys.unregister_all()
         self.canvas._anim_timer.stop()
+        self._dock_fade.stop()
+        self.toast._fade.stop()
         if self._quick_term_dialog is not None:
             self._quick_term_dialog.close()
         self.popover.hide()

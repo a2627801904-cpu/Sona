@@ -15,6 +15,7 @@
     wakeLock: null,
     sessionId: null,
     atBottom: true,
+    zenMode: false,
     displayMode: localStorage.getItem("livesub_display") || "bilingual",
     history: [],
   };
@@ -47,6 +48,7 @@
     connStatus: $("conn-status"), runStatus: $("run-status"),
     btnApplyServer: $("btn-apply-server"),
     wakeLockBtn: $("btn-wakelock"),
+    btnZen: $("btn-zen"), btnZenExit: $("btn-zen-exit"),
     authModal: $("auth-modal"), authInput: $("auth-input"),
     authOk: $("auth-ok"), authCancel: $("auth-cancel"),
     termModal: $("term-modal"), termPresetLabel: $("term-preset-label"),
@@ -696,6 +698,9 @@
   }
 
   el.termCancel.onclick = () => el.termModal.classList.add("hidden");
+  el.termModal.onclick = (ev) => {
+    if (ev && ev.target === el.termModal) el.termModal.classList.add("hidden");
+  };
   el.termOk.onclick = async () => {
     const source = el.termSource.value.trim();
     const target = el.termTarget.value.trim();
@@ -927,6 +932,25 @@
   }
 
   el.wakeLockBtn.onclick = () => setWakeLock(!state.wakeLock);
+
+  function setZenMode(on) {
+    state.zenMode = !!on;
+    document.body.classList.toggle("zen-mode", state.zenMode);
+    el.btnZen.classList.toggle("on", state.zenMode);
+    el.btnZenExit.classList.toggle("hidden", !state.zenMode);
+    if (state.atBottom) scrollToLatest();
+  }
+  el.btnZen.onclick = () => setZenMode(!state.zenMode);
+  el.btnZenExit.onclick = () => setZenMode(false);
+
+  document.addEventListener("keydown", (ev) => {
+    if (!ev || ev.key !== "Escape") return;
+    if (!el.termModal.classList.contains("hidden")) {
+      el.termModal.classList.add("hidden");
+    } else if (state.zenMode) {
+      setZenMode(false);
+    }
+  });
   // PWA 从后台回到前台时重新申请常亮
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && state.wakeLock === null && el.wakeLockBtn.classList.contains("on")) {

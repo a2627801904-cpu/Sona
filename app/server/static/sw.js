@@ -5,7 +5,7 @@
  * or cached (P2-7: no stale downloads, no credentials in CacheStorage).
  */
 
-const CACHE = "livesub-hub-v5";
+const CACHE = "livesub-hub-v6";
 const SHELL = [
   "/",
   "/static/style.css",

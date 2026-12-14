@@ -29,6 +29,7 @@ from app.ui.overlay import (  # noqa: E402
 )
 from app.ui.qr_dialog import QrDialog, list_ipv4, make_qr_pixmap  # noqa: E402
 from app.ui.settings import UiState  # noqa: E402
+from app.ui.theme import AppleToggleSwitch, BG_SURFACE  # noqa: E402
 from app.ui.tray import TrayIcon, make_icon  # noqa: E402
 
 results: list[tuple[str, bool, str]] = []
@@ -245,6 +246,27 @@ def main() -> int:
           and overlay.settings_button.width() <= 24,
           f"dock={overlay.hover_dock.isVisible()} w={overlay.settings_button.width()}")
 
+    dock_buttons = (
+        overlay.dock_pause_btn,
+        overlay.dock_copy_btn,
+        overlay.dock_term_btn,
+        overlay.dock_lock_btn,
+        overlay.settings_button,
+    )
+    check(
+        "hover dock uses crisp monochrome vector icons",
+        all(not b.icon().isNull() for b in dock_buttons),
+    )
+    is_toggle = isinstance(overlay.streaming_check, AppleToggleSwitch)
+    orig_stream = overlay.streaming_check.isChecked()
+    overlay.streaming_check.setChecked(not orig_stream)
+    flipped_stream = overlay.streaming_check.isChecked()
+    overlay.streaming_check.setChecked(orig_stream)
+    check(
+        "AppleToggleSwitch controls streaming draft toggle",
+        is_toggle and flipped_stream == (not orig_stream) and overlay.streaming_check.isChecked() == orig_stream,
+    )
+
     overlay.apply_status(status("ready", "ja"))
     overlay._toggle_popover()  # combos live in the popover now
     app.processEvents()
@@ -458,7 +480,7 @@ def main() -> int:
         "pairing dialog builds with unified dark theme",
         dialog.web_url.endswith("?token=secret")
         and dialog.api_base.endswith(":8000")
-        and "#13161C" in dialog.styleSheet(),
+        and BG_SURFACE in dialog.styleSheet(),
         dialog.web_url,
     )
 

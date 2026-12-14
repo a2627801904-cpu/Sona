@@ -111,14 +111,19 @@ class QrDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("手机配对")
         self.setStyleSheet(dialog_qss())
-        self.setMinimumWidth(420)
+        self.setMinimumWidth(430)
         self.port = port
         self.auth_token = auth_token
         self.addresses = list_ipv4()
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 14, 16, 14)
-        layout.setSpacing(10)
+        layout.setContentsMargins(22, 20, 22, 20)
+        layout.setSpacing(12)
+
+        headline = QLabel("扫码连接副屏", self)
+        headline.setProperty("class", "sheetTitle")
+        headline.setAlignment(Qt.AlignCenter)
+        layout.addWidget(headline)
 
         self.ip_combo = QComboBox(self)
         for adapter, address in self.addresses:
@@ -126,19 +131,20 @@ class QrDialog(QDialog):
         if not self.addresses:
             self.ip_combo.addItem("127.0.0.1（本机）", "127.0.0.1")
         self.ip_combo.currentIndexChanged.connect(self._refresh)
-        layout.addWidget(QLabel("选择手机可访问的局域网地址：", self))
+        layout.addWidget(QLabel("选择手机或平板可访问的局域网地址", self))
         layout.addWidget(self.ip_combo)
 
         qr_card = QFrame(self)
         qr_card.setObjectName("qrCard")
         qr_layout = QVBoxLayout(qr_card)
-        qr_layout.setContentsMargins(8, 8, 8, 8)
+        qr_layout.setContentsMargins(10, 10, 10, 10)
         self.qr_label = QLabel(qr_card)
         self.qr_label.setAlignment(Qt.AlignCenter)
         qr_layout.addWidget(self.qr_label)
         layout.addWidget(qr_card, 0, Qt.AlignCenter)
 
         self.url_label = QLabel(self)
+        self.url_label.setObjectName("urlPill")
         self.url_label.setAlignment(Qt.AlignCenter)
         self.url_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.url_label.setWordWrap(True)

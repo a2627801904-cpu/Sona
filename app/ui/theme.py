@@ -1,54 +1,73 @@
-"""Unified Obsidian desktop design tokens & QSS generators.
+"""Apple Human Interface inspired dark design system for LiveSub-Hub.
 
-Aligned 1:1 with the Web PWA palette in ``app/server/static/style.css`` so
-HUD, popover, preset editor, quick-add dialog, QR dialog, and toast feel
-like a single flagship product.
+True-neutral OLED / dark graphite materiality aligned 1:1 with the Web PWA
+in ``app/server/static/style.css``: concentric specular rims, SF-inspired
+monochrome vector symbols, and a smooth native-feel pill toggle switch.
 """
 
 from __future__ import annotations
 
-from PySide6.QtGui import QColor, QFont
+import math
+from typing import Any
+
+from PySide6.QtCore import QEasingCurve, QPointF, QRectF, QSize, Qt, QVariantAnimation
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtWidgets import QPushButton, QWidget
 
 # ------------------------------------------------------------------ palette
 
-BG_BASE = "#0B0D11"
-BG_SURFACE = "#13161C"
-BG_ELEVATED = "#1A1E27"
-BG_HOVER = "rgba(255, 255, 255, 20)"
-BG_ACTIVE = "rgba(255, 255, 255, 34)"
+BG_BASE = "#000000"
+BG_SURFACE = "#1C1C1E"
+BG_ELEVATED = "#2C2C2E"
+BG_GROUP = "rgba(44, 44, 46, 178)"
+BG_HOVER = "rgba(255, 255, 255, 24)"
+BG_ACTIVE = "rgba(255, 255, 255, 42)"
 
-BORDER_SUBTLE = "rgba(255, 255, 255, 23)"
+BORDER_SUBTLE = "rgba(255, 255, 255, 22)"
 BORDER_STRONG = "rgba(255, 255, 255, 46)"
+SPECULAR_RIM = "rgba(255, 255, 255, 38)"
+SEPARATOR = "rgba(84, 84, 88, 130)"
 
-FG_PRIMARY = "#F1F4F8"
-FG_SECONDARY = "#A2ACB8"
-FG_MUTED = "#687382"
+FG_PRIMARY = "#F5F5F7"
+FG_SECONDARY = "rgba(235, 235, 245, 174)"
+FG_MUTED = "rgba(235, 235, 245, 104)"
 
-ACCENT = "#4F8FF7"
-OK = "#52C48A"
-WARN = "#E5A93B"
-ERR = "#E05D5D"
+ACCENT = "#0A84FF"
+OK = "#30D158"
+WARN = "#FF9F0A"
+ERR = "#FF453A"
 
-MONO_FAMILY = '"Cascadia Mono", "Consolas", monospace'
-UI_FONT_FAMILY = '"Segoe UI Variable Text", "Microsoft YaHei UI", "Yu Gothic UI", sans-serif'
+MONO_FAMILY = '"SF Mono", "Cascadia Mono", "Consolas", monospace'
+UI_FONT_FAMILY = (
+    '"SF Pro Text", "Segoe UI Variable Text", "Microsoft YaHei UI", '
+    '"Yu Gothic UI", sans-serif'
+)
 
 # -------------------------------------------------------- subtitle canvas colors
 
 SUB_DST_FINAL = QColor(255, 255, 255)
-SUB_SRC_FINAL = QColor(184, 199, 212)
-SUB_DST_DRAFT = QColor(203, 213, 225, 200)
-SUB_SRC_DRAFT = QColor(142, 164, 184, 184)
-SUB_PENDING = QColor(148, 163, 184, 175)
-SUB_SHADOW = QColor(0, 0, 0, 148)
-SUB_OUTLINE = QColor(0, 0, 0, 208)
-SUB_HINT = QColor(229, 169, 59)
+SUB_SRC_FINAL = QColor(224, 226, 232, 226)
+SUB_DST_DRAFT = QColor(235, 235, 245, 198)
+SUB_SRC_DRAFT = QColor(200, 204, 214, 178)
+SUB_PENDING = QColor(174, 174, 178, 175)
+SUB_SHADOW = QColor(0, 0, 0, 154)
+SUB_OUTLINE = QColor(0, 0, 0, 198)
+SUB_HINT = QColor(255, 159, 10)
+SUB_LIVE_DOT = QColor(10, 132, 255)
 
 
 def make_subtitle_font(pixel_size: int, bold: bool = False) -> QFont:
-    font = QFont("Segoe UI Variable Text")
-    font.setFamilies(["Segoe UI Variable Text", "Microsoft YaHei UI", "Yu Gothic UI"])
+    font = QFont("Segoe UI Variable Display" if bold else "Segoe UI Variable Text")
+    font.setFamilies([
+        "SF Pro Display" if bold else "SF Pro Text",
+        "Segoe UI Variable Display" if bold else "Segoe UI Variable Text",
+        "Microsoft YaHei UI",
+        "Yu Gothic UI",
+    ])
     font.setPixelSize(pixel_size)
     font.setBold(bold)
+    if bold:
+        font.setLetterSpacing(QFont.PercentageSpacing, 101.0)
     font.setStyleStrategy(QFont.PreferAntialias)
     return font
 
@@ -57,55 +76,239 @@ def status_dot_style(color: str) -> str:
     return f"background:{color}; border-radius:4px; border:none;"
 
 
+# ------------------------------------------------ SF-inspired monochrome icons
+
+_ICON_CACHE: dict[tuple[str, str, int], QIcon] = {}
+
+
+def make_symbol_icon(name: str, color: str = FG_PRIMARY, size: int = 14) -> QIcon:
+    """Render crisp 2x HiDPI monochrome SF-inspired vector symbols."""
+    key = (name, color, size)
+    cached = _ICON_CACHE.get(key)
+    if cached is not None:
+        return cached
+
+    dpr = 2.0
+    pm = QPixmap(int(size * dpr), int(size * dpr))
+    pm.fill(Qt.transparent)
+    pm.setDevicePixelRatio(dpr)
+
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing, True)
+    c = QColor(color)
+    pen = QPen(c, 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(Qt.NoBrush)
+
+    s = float(size)
+    m = s * 0.18
+
+    if name == "pause":
+        p.setPen(Qt.NoPen)
+        p.setBrush(c)
+        bar_w = s * 0.19
+        bar_h = s * 0.56
+        y = (s - bar_h) / 2.0
+        p.drawRoundedRect(QRectF(s * 0.25, y, bar_w, bar_h), bar_w / 2.0, bar_w / 2.0)
+        p.drawRoundedRect(QRectF(s * 0.56, y, bar_w, bar_h), bar_w / 2.0, bar_w / 2.0)
+    elif name == "play":
+        path = QPainterPath()
+        path.moveTo(s * 0.30, s * 0.22)
+        path.lineTo(s * 0.78, s * 0.50)
+        path.lineTo(s * 0.30, s * 0.78)
+        path.closeSubpath()
+        p.setPen(QPen(c, 1.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(c)
+        p.drawPath(path)
+    elif name == "copy":
+        p.drawRoundedRect(QRectF(s * 0.34, s * 0.30, s * 0.46, s * 0.52), 2.0, 2.0)
+        back = QPainterPath()
+        back.moveTo(s * 0.34, s * 0.66)
+        back.lineTo(s * 0.24, s * 0.66)
+        back.quadTo(s * 0.18, s * 0.66, s * 0.18, s * 0.58)
+        back.lineTo(s * 0.18, s * 0.24)
+        back.quadTo(s * 0.18, s * 0.18, s * 0.24, s * 0.18)
+        back.lineTo(s * 0.56, s * 0.18)
+        back.quadTo(s * 0.62, s * 0.18, s * 0.62, s * 0.24)
+        back.lineTo(s * 0.62, s * 0.30)
+        p.drawPath(back)
+    elif name == "plus":
+        cx = s / 2.0
+        p.drawLine(QPointF(cx, s * 0.22), QPointF(cx, s * 0.78))
+        p.drawLine(QPointF(s * 0.22, cx), QPointF(s * 0.78, cx))
+    elif name in {"lock", "unlock"}:
+        # Click-through cursor/lock metaphor: crisp padlock
+        p.drawRoundedRect(QRectF(s * 0.23, s * 0.46, s * 0.54, s * 0.38), 2.2, 2.2)
+        shackle = QPainterPath()
+        if name == "lock":
+            shackle.moveTo(s * 0.33, s * 0.46)
+            shackle.lineTo(s * 0.33, s * 0.33)
+            shackle.arcTo(QRectF(s * 0.33, s * 0.17, s * 0.34, s * 0.32), 180, -180)
+            shackle.lineTo(s * 0.67, s * 0.46)
+        else:
+            shackle.moveTo(s * 0.33, s * 0.46)
+            shackle.lineTo(s * 0.33, s * 0.31)
+            shackle.arcTo(QRectF(s * 0.33, s * 0.16, s * 0.34, s * 0.30), 180, -145)
+        p.drawPath(shackle)
+    elif name == "gear":
+        cx, cy = s / 2.0, s / 2.0
+        r_in = s * 0.16
+        r_mid = s * 0.31
+        r_out = s * 0.41
+        p.drawEllipse(QPointF(cx, cy), r_in, r_in)
+        p.drawEllipse(QPointF(cx, cy), r_mid, r_mid)
+        for i in range(6):
+            ang = math.radians(i * 60)
+            p.drawLine(
+                QPointF(cx + math.cos(ang) * r_mid, cy + math.sin(ang) * r_mid),
+                QPointF(cx + math.cos(ang) * r_out, cy + math.sin(ang) * r_out),
+            )
+    elif name == "qr":
+        box = s * 0.27
+        p.drawRoundedRect(QRectF(m, m, box, box), 1.4, 1.4)
+        p.drawRoundedRect(QRectF(s - m - box, m, box, box), 1.4, 1.4)
+        p.drawRoundedRect(QRectF(m, s - m - box, box, box), 1.4, 1.4)
+        p.setPen(Qt.NoPen)
+        p.setBrush(c)
+        dot = s * 0.12
+        p.drawRoundedRect(QRectF(s * 0.56, s * 0.56, dot, dot), 1.0, 1.0)
+        p.drawRoundedRect(QRectF(s * 0.72, s * 0.72, dot, dot), 1.0, 1.0)
+        p.drawRoundedRect(QRectF(s * 0.72, s * 0.56, dot, dot), 1.0, 1.0)
+    else:
+        p.drawEllipse(QPointF(s / 2.0, s / 2.0), s * 0.25, s * 0.25)
+
+    p.end()
+    icon = QIcon(pm)
+    _ICON_CACHE[key] = icon
+    return icon
+
+
+# -------------------------------------------------------- native Apple toggle
+
+
+class AppleToggleSwitch(QPushButton):
+    """Smooth iOS/macOS pill toggle switch drop-in compatible with QPushButton."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__("", parent)
+        self.setCheckable(True)
+        self.setFixedSize(40, 22)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.NoFocus)
+        self._pos = 0.0
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(150)
+        self._anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._anim.valueChanged.connect(self._on_anim_val)
+        self.toggled.connect(self._on_toggled)
+
+    def _on_anim_val(self, val: Any) -> None:
+        self._pos = float(val)
+        self.update()
+
+    def _on_toggled(self, checked: bool) -> None:
+        target = 1.0 if checked else 0.0
+        if not self.isVisible():
+            self._anim.stop()
+            self._pos = target
+            self.update()
+            return
+        self._anim.stop()
+        self._anim.setStartValue(self._pos)
+        self._anim.setEndValue(target)
+        self._anim.start()
+
+    def setChecked(self, checked: bool) -> None:  # noqa: N802
+        super().setChecked(checked)
+        if self.signalsBlocked() or not self.isVisible():
+            self._anim.stop()
+            self._pos = 1.0 if checked else 0.0
+            self.update()
+
+    def hideEvent(self, event: Any) -> None:  # noqa: N802
+        self._anim.stop()
+        self._pos = 1.0 if self.isChecked() else 0.0
+        super().hideEvent(event)
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(40, 22)
+
+    def paintEvent(self, _event: Any) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        w, h = float(self.width()), float(self.height())
+        r = h / 2.0
+
+        # Track color interpolates smoothly from Apple dark fill to System Green
+        t = self._pos
+        off_c = QColor(120, 120, 128, 96)
+        on_c = QColor(48, 209, 88, 255)
+        track = QColor(
+            int(off_c.red() + (on_c.red() - off_c.red()) * t),
+            int(off_c.green() + (on_c.green() - off_c.green()) * t),
+            int(off_c.blue() + (on_c.blue() - off_c.blue()) * t),
+            int(off_c.alpha() + (on_c.alpha() - off_c.alpha()) * t),
+        )
+        p.setPen(Qt.NoPen)
+        p.setBrush(track)
+        p.drawRoundedRect(QRectF(0.0, 0.0, w, h), r, r)
+
+        # Crisp white thumb
+        margin = 2.0
+        knob = h - margin * 2.0
+        x = margin + (w - knob - margin * 2.0) * t
+        p.setPen(QPen(QColor(0, 0, 0, 48), 0.75))
+        p.setBrush(QColor(255, 255, 255))
+        p.drawEllipse(QRectF(x, margin, knob, knob))
+        p.end()
+
+
 # ------------------------------------------------------------------ QSS builders
 
 
 def toast_qss() -> str:
     return (
-        f"color:{FG_PRIMARY}; background:rgba(19, 22, 28, 240);"
-        f"border:1px solid {BORDER_STRONG}; border-radius:9px;"
-        f"padding:8px 14px; font-size:12.5px; font-family:{UI_FONT_FAMILY};"
+        f"color:{FG_PRIMARY}; background:rgba(14, 14, 16, 242);"
+        f"border:1px solid {SPECULAR_RIM}; border-radius:16px;"
+        f"padding:8px 16px; font-size:12.5px; font-weight:500;"
+        f"font-family:{UI_FONT_FAMILY};"
     )
 
 
 def dock_qss() -> str:
     return f"""
 QFrame#hoverDock {{
-    background: rgba(19, 22, 28, 226);
-    border: 1px solid {BORDER_SUBTLE};
-    border-radius: 14px;
+    background: rgba(14, 14, 16, 236);
+    border: 1px solid {SPECULAR_RIM};
+    border-radius: 16px;
 }}
 QFrame#hoverDock QPushButton {{
     background: transparent;
-    color: {FG_SECONDARY};
-    border: 1px solid transparent;
-    border-radius: 10px;
-    padding: 2px 7px;
-    font-size: 11.5px;
-    font-family: {UI_FONT_FAMILY};
-    min-height: 20px;
+    color: {FG_PRIMARY};
+    border: none;
+    border-radius: 12px;
+    padding: 0;
+    min-width: 24px;
+    max-width: 24px;
+    min-height: 24px;
+    max-height: 24px;
 }}
 QFrame#hoverDock QPushButton:hover {{
     background: {BG_HOVER};
-    color: {FG_PRIMARY};
 }}
 QFrame#hoverDock QPushButton:pressed {{
     background: {BG_ACTIVE};
 }}
 QFrame#hoverDock QPushButton:checked {{
-    background: rgba(79, 143, 247, 50);
-    border-color: rgba(79, 143, 247, 130);
-    color: {FG_PRIMARY};
+    background: rgba(10, 132, 255, 220);
 }}
-QFrame#hoverDock QPushButton#gear {{
-    padding: 0;
-    border-radius: 12px;
-    font-size: 13px;
-    color: {FG_SECONDARY};
-}}
-QFrame#hoverDock QPushButton#gear:hover {{
-    background: {BG_HOVER};
-    color: {FG_PRIMARY};
+QFrame#hoverDock QFrame.dockSep {{
+    background: rgba(255, 255, 255, 28);
+    min-width: 1px;
+    max-width: 1px;
+    min-height: 12px;
+    max-height: 12px;
+    border: none;
 }}
 """
 
@@ -113,9 +316,9 @@ QFrame#hoverDock QPushButton#gear:hover {{
 def popover_qss() -> str:
     return f"""
 QWidget#popover {{
-    background: rgba(19, 22, 28, 244);
-    border: 1px solid {BORDER_STRONG};
-    border-radius: 12px;
+    background: rgba(28, 28, 30, 246);
+    border: 1px solid rgba(255, 255, 255, 42);
+    border-radius: 16px;
     font-family: {UI_FONT_FAMILY};
 }}
 QWidget#popover QLabel {{
@@ -129,6 +332,7 @@ QWidget#popover QLabel.sectionTitle {{
     font-size: 10.5px;
     font-weight: 600;
     letter-spacing: 0.6px;
+    padding-left: 4px;
 }}
 QWidget#popover QLabel.monoValue {{
     color: {FG_PRIMARY};
@@ -137,59 +341,87 @@ QWidget#popover QLabel.monoValue {{
 }}
 QWidget#popover QLabel.statusTitle {{
     color: {FG_PRIMARY};
-    font-size: 12px;
+    font-size: 12.5px;
     font-weight: 600;
 }}
-QWidget#popover QFrame.divider {{
-    background: {BORDER_SUBTLE};
+QWidget#popover QLabel.rowLabel {{
+    color: {FG_PRIMARY};
+    font-size: 12.5px;
+}}
+QWidget#popover QFrame.groupCard {{
+    background: rgba(255, 255, 255, 14);
+    border: 1px solid rgba(255, 255, 255, 16);
+    border-radius: 12px;
+}}
+QWidget#popover QFrame.rowDivider {{
+    background: rgba(255, 255, 255, 14);
     max-height: 1px;
     min-height: 1px;
     border: none;
 }}
 QWidget#popover QPushButton {{
-    background: rgba(255, 255, 255, 11);
+    background: rgba(255, 255, 255, 16);
     color: {FG_PRIMARY};
-    border: 1px solid {BORDER_SUBTLE};
-    border-radius: 7px;
-    padding: 5px 10px;
+    border: 1px solid rgba(255, 255, 255, 18);
+    border-radius: 9px;
+    padding: 6px 11px;
     font-size: 12px;
+    font-weight: 500;
 }}
 QWidget#popover QPushButton:hover {{
-    background: {BG_HOVER};
-    border-color: {BORDER_STRONG};
+    background: rgba(255, 255, 255, 28);
+    border-color: rgba(255, 255, 255, 32);
 }}
 QWidget#popover QPushButton:pressed {{
-    background: {BG_ACTIVE};
+    background: rgba(255, 255, 255, 40);
 }}
 QWidget#popover QPushButton:disabled {{
     color: {FG_MUTED};
-    background: rgba(255, 255, 255, 5);
+    background: rgba(255, 255, 255, 7);
 }}
 QWidget#popover QPushButton:checked {{
-    background: rgba(79, 143, 247, 46);
-    border-color: rgba(79, 143, 247, 130);
-    color: {FG_PRIMARY};
+    background: {ACCENT};
+    border-color: rgba(255, 255, 255, 36);
+    color: #FFFFFF;
+}}
+QWidget#popover QPushButton.heroTile {{
+    background: rgba(255, 255, 255, 15);
+    border: 1px solid rgba(255, 255, 255, 18);
+    border-radius: 12px;
+    padding: 10px 12px;
+    font-size: 12.5px;
+    font-weight: 600;
+    min-height: 22px;
+}}
+QWidget#popover QPushButton.heroTile:hover {{
+    background: rgba(255, 255, 255, 26);
+}}
+QWidget#popover QPushButton.heroTile:checked {{
+    background: {ACCENT};
+    border-color: rgba(255, 255, 255, 42);
+    color: #FFFFFF;
 }}
 QWidget#popover QPushButton#retryBtn {{
-    background: rgba(224, 93, 93, 38);
-    border-color: rgba(224, 93, 93, 130);
-    color: #FCA5A5;
-    padding: 2px 8px;
+    background: rgba(255, 69, 58, 44);
+    border-color: rgba(255, 69, 58, 130);
+    color: #FFB4AE;
+    border-radius: 10px;
+    padding: 3px 9px;
     font-size: 11px;
 }}
 QWidget#popover QPushButton#retryBtn:hover {{
-    background: rgba(224, 93, 93, 72);
+    background: rgba(255, 69, 58, 80);
 }}
 QWidget#popover QComboBox {{
-    background: {BG_ELEVATED};
+    background: rgba(44, 44, 46, 220);
     color: {FG_PRIMARY};
-    border: 1px solid {BORDER_SUBTLE};
-    border-radius: 7px;
-    padding: 4px 9px;
+    border: 1px solid rgba(255, 255, 255, 20);
+    border-radius: 8px;
+    padding: 5px 10px;
     font-size: 12px;
 }}
 QWidget#popover QComboBox:hover {{
-    border-color: {BORDER_STRONG};
+    border-color: rgba(255, 255, 255, 44);
 }}
 QWidget#popover QComboBox:disabled {{
     color: {FG_MUTED};
@@ -202,28 +434,29 @@ QWidget#popover QComboBox QAbstractItemView {{
     background: {BG_ELEVATED};
     color: {FG_PRIMARY};
     border: 1px solid {BORDER_STRONG};
-    selection-background-color: rgba(79, 143, 247, 56);
+    border-radius: 8px;
+    selection-background-color: {ACCENT};
     selection-color: #FFFFFF;
     outline: none;
-    padding: 3px;
+    padding: 4px;
 }}
 QWidget#popover QSlider::groove:horizontal {{
-    height: 4px;
-    background: rgba(255, 255, 255, 24);
-    border-radius: 2px;
+    height: 6px;
+    background: rgba(120, 120, 128, 86);
+    border-radius: 3px;
 }}
 QWidget#popover QSlider::sub-page:horizontal {{
-    height: 4px;
+    height: 6px;
     background: {ACCENT};
-    border-radius: 2px;
+    border-radius: 3px;
 }}
 QWidget#popover QSlider::handle:horizontal {{
-    width: 13px;
-    height: 13px;
+    width: 16px;
+    height: 16px;
     margin: -5px 0;
-    background: {FG_PRIMARY};
-    border: 1px solid rgba(11, 13, 17, 120);
-    border-radius: 6px;
+    background: #FFFFFF;
+    border: 1px solid rgba(0, 0, 0, 75);
+    border-radius: 8px;
 }}
 QWidget#popover QSlider::handle:horizontal:hover {{
     background: #FFFFFF;
@@ -242,6 +475,11 @@ QLabel {{
     color: {FG_SECONDARY};
     font-size: 12px;
 }}
+QLabel.sheetTitle {{
+    color: {FG_PRIMARY};
+    font-size: 16px;
+    font-weight: 600;
+}}
 QLabel.sectionTitle {{
     color: {FG_MUTED};
     font-size: 11px;
@@ -249,84 +487,97 @@ QLabel.sectionTitle {{
     letter-spacing: 0.4px;
 }}
 QLabel#badge {{
-    background: rgba(255, 255, 255, 14);
-    color: {FG_SECONDARY};
-    border: 1px solid {BORDER_SUBTLE};
-    border-radius: 9px;
-    padding: 2px 8px;
+    background: rgba(255, 255, 255, 16);
+    color: {FG_PRIMARY};
+    border: 1px solid rgba(255, 255, 255, 20);
+    border-radius: 10px;
+    padding: 3px 9px;
     font-family: {MONO_FAMILY};
     font-size: 11px;
 }}
 QLabel#lintBar {{
-    background: rgba(229, 169, 59, 18);
+    background: rgba(255, 159, 10, 22);
     color: {WARN};
-    border: 1px solid rgba(229, 169, 59, 65);
-    border-radius: 7px;
-    padding: 5px 9px;
+    border: 1px solid rgba(255, 159, 10, 72);
+    border-radius: 10px;
+    padding: 7px 11px;
     font-size: 11.5px;
 }}
 QLabel#lintBar[ok="true"] {{
-    background: rgba(82, 196, 138, 16);
+    background: rgba(48, 209, 88, 20);
     color: {OK};
-    border-color: rgba(82, 196, 138, 55);
+    border-color: rgba(48, 209, 88, 62);
 }}
 QLabel#previewCard {{
-    background: {BG_BASE};
-    color: {FG_SECONDARY};
-    border: 1px solid {BORDER_SUBTLE};
-    border-radius: 8px;
-    padding: 8px 10px;
+    background: #141416;
+    color: {FG_PRIMARY};
+    border: 1px solid rgba(255, 255, 255, 18);
+    border-radius: 11px;
+    padding: 10px 12px;
     font-size: 12px;
 }}
+QLabel#urlPill {{
+    background: #141416;
+    color: {FG_SECONDARY};
+    border: 1px solid rgba(255, 255, 255, 18);
+    border-radius: 10px;
+    padding: 7px 12px;
+    font-family: {MONO_FAMILY};
+    font-size: 11.5px;
+}}
 QLineEdit, QPlainTextEdit {{
-    background: {BG_BASE};
+    background: #141416;
     color: {FG_PRIMARY};
-    border: 1px solid {BORDER_SUBTLE};
-    border-radius: 7px;
-    padding: 6px 9px;
+    border: 1px solid rgba(255, 255, 255, 20);
+    border-radius: 10px;
+    padding: 7px 11px;
     font-size: 12.5px;
-    selection-background-color: rgba(79, 143, 247, 80);
+    selection-background-color: rgba(10, 132, 255, 120);
+}}
+QLineEdit#searchField {{
+    border-radius: 14px;
+    padding: 6px 13px;
 }}
 QLineEdit:focus, QPlainTextEdit:focus {{
-    border-color: rgba(79, 143, 247, 160);
+    border-color: {ACCENT};
 }}
 QTableWidget {{
-    background: {BG_BASE};
-    alternate-background-color: #101319;
+    background: #141416;
+    alternate-background-color: #18181B;
     color: {FG_PRIMARY};
     gridline-color: transparent;
-    border: 1px solid {BORDER_SUBTLE};
-    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 18);
+    border-radius: 12px;
     font-size: 12.5px;
     outline: none;
 }}
 QTableWidget::item {{
-    padding: 6px 8px;
+    padding: 7px 10px;
     border-bottom: 1px solid rgba(255, 255, 255, 10);
 }}
 QTableWidget::item:selected {{
-    background: rgba(79, 143, 247, 46);
+    background: rgba(10, 132, 255, 62);
     color: #FFFFFF;
 }}
 QHeaderView::section {{
-    background: {BG_ELEVATED};
+    background: #232326;
     color: {FG_SECONDARY};
     border: none;
-    border-bottom: 1px solid {BORDER_SUBTLE};
-    padding: 6px 8px;
+    border-bottom: 1px solid rgba(255, 255, 255, 18);
+    padding: 7px 10px;
     font-size: 11.5px;
     font-weight: 600;
 }}
 QComboBox {{
     background: {BG_ELEVATED};
     color: {FG_PRIMARY};
-    border: 1px solid {BORDER_SUBTLE};
-    border-radius: 7px;
-    padding: 5px 9px;
+    border: 1px solid rgba(255, 255, 255, 22);
+    border-radius: 9px;
+    padding: 6px 11px;
     font-size: 12.5px;
 }}
 QComboBox:hover {{
-    border-color: {BORDER_STRONG};
+    border-color: rgba(255, 255, 255, 44);
 }}
 QComboBox::drop-down {{
     border: none;
@@ -336,46 +587,49 @@ QComboBox QAbstractItemView {{
     background: {BG_ELEVATED};
     color: {FG_PRIMARY};
     border: 1px solid {BORDER_STRONG};
-    selection-background-color: rgba(79, 143, 247, 56);
+    selection-background-color: {ACCENT};
     selection-color: #FFFFFF;
     outline: none;
 }}
 QPushButton {{
-    background: rgba(255, 255, 255, 12);
+    background: rgba(255, 255, 255, 16);
     color: {FG_PRIMARY};
-    border: 1px solid {BORDER_SUBTLE};
-    border-radius: 7px;
-    padding: 5px 12px;
-    font-size: 12px;
+    border: 1px solid rgba(255, 255, 255, 20);
+    border-radius: 9px;
+    padding: 6px 14px;
+    font-size: 12.5px;
+    font-weight: 500;
 }}
 QPushButton:hover {{
-    background: {BG_HOVER};
-    border-color: {BORDER_STRONG};
+    background: rgba(255, 255, 255, 28);
+    border-color: rgba(255, 255, 255, 34);
 }}
 QPushButton:pressed {{
-    background: {BG_ACTIVE};
+    background: rgba(255, 255, 255, 42);
 }}
 QPushButton#primary {{
-    background: {FG_PRIMARY};
-    color: #0B0D11;
+    background: {ACCENT};
+    color: #FFFFFF;
     border: none;
+    border-radius: 10px;
     font-weight: 600;
+    padding: 7px 18px;
 }}
 QPushButton#primary:hover {{
-    background: #FFFFFF;
+    background: #2894FF;
 }}
 QPushButton#danger {{
-    background: rgba(224, 93, 93, 22);
-    color: #FCA5A5;
-    border-color: rgba(224, 93, 93, 72);
+    background: rgba(255, 69, 58, 28);
+    color: #FFB4AE;
+    border-color: rgba(255, 69, 58, 82);
 }}
 QPushButton#danger:hover {{
-    background: rgba(224, 93, 93, 46);
-    border-color: rgba(224, 93, 93, 130);
+    background: rgba(255, 69, 58, 56);
+    border-color: rgba(255, 69, 58, 145);
 }}
 QFrame#qrCard {{
     background: #FFFFFF;
-    border-radius: 12px;
-    padding: 10px;
+    border-radius: 18px;
+    padding: 12px;
 }}
 """

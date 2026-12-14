@@ -137,6 +137,7 @@ targetSeg.children = ["中文", "English", "日本語"].map((lang) => {
   return b;
 });
 
+const docListeners = {};
 const sandbox = {
   document: {
     getElementById: byId,
@@ -146,7 +147,8 @@ const sandbox = {
       if (sel === ".panel") return panelEls;
       return [];
     },
-    addEventListener() {},
+    addEventListener(ev, fn) { (docListeners[ev] ||= []).push(fn); },
+    dispatch(ev, arg) { (docListeners[ev] || []).forEach((fn) => fn(arg)); },
     documentElement: makeEl("html"),
     visibilityState: "visible",
     body: makeEl("body"),
@@ -408,7 +410,9 @@ const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}]/u;
 check("html has no emoji", !emojiRe.test(html));
 check("html uses inline SVG icons", (html.match(/<svg/g) || []).length >= 10);
 check("no setInterval in app.js", !/\bsetInterval\s*\(/.test(appJs));
-check("sw cache bumped to v5", swJs.includes("livesub-hub-v5"));
+check("sw cache bumped to v6", swJs.includes("livesub-hub-v6"));
+check("html declares dark color-scheme meta", html.includes('name="color-scheme" content="dark"'));
+check("css uses @starting-style and prefers-reduced-motion", css.includes("@starting-style") && css.includes("prefers-reduced-motion"));
 
 // ------------------------------------------------------- M3 features
 // WS heartbeat ping/pong & reconnect button
@@ -467,6 +471,39 @@ check(
   quickAddBody && quickAddBody.source === "Cartethyia" && quickAddBody.alias === "Cartesia",
   JSON.stringify(quickAddBody),
 );
+
+// Apple HIG: Zen / Cinema immersion mode & Escape dismissal
+const btnZen = byId("btn-zen");
+const btnZenExit = byId("btn-zen-exit");
+btnZen.onclick();
+check(
+  "zen mode hides chrome and reveals floating exit pill",
+  sandbox.document.body.classList.contains("zen-mode")
+    && btnZen.classList.contains("on")
+    && !btnZenExit.classList.contains("hidden"),
+);
+sandbox.document.dispatch("keydown", { key: "Escape" });
+check(
+  "Escape key exits zen mode",
+  !sandbox.document.body.classList.contains("zen-mode")
+    && btnZenExit.classList.contains("hidden"),
+);
+btnZen.onclick();
+btnZenExit.onclick();
+check(
+  "floating exit pill exits zen mode",
+  !sandbox.document.body.classList.contains("zen-mode")
+    && !btnZen.classList.contains("on")
+    && btnZenExit.classList.contains("hidden"),
+);
+
+// Term modal closes on Escape & backdrop click
+byId("term-modal").classList.remove("hidden");
+sandbox.document.dispatch("keydown", { key: "Escape" });
+check("Escape key closes term modal", byId("term-modal").classList.contains("hidden"));
+byId("term-modal").classList.remove("hidden");
+byId("term-modal").onclick({ target: byId("term-modal") });
+check("backdrop click closes term modal", byId("term-modal").classList.contains("hidden"));
 
 console.log(failures === 0 ? "\nWEB SMOKE: ALL PASS" : `\nWEB SMOKE: ${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);

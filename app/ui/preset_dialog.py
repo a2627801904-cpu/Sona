@@ -48,11 +48,11 @@ class PresetEditorDialog(QDialog):
         self._loading = False
         self.setWindowTitle("编辑术语预设")
         self.setStyleSheet(dialog_qss())
-        self.setMinimumSize(640, 560)
+        self.setMinimumSize(660, 580)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(16, 14, 16, 14)
-        root.setSpacing(10)
+        root.setContentsMargins(20, 18, 20, 18)
+        root.setSpacing(12)
 
         top = QHBoxLayout()
         top.setSpacing(8)
@@ -84,6 +84,7 @@ class PresetEditorDialog(QDialog):
         tools = QHBoxLayout()
         tools.setSpacing(8)
         self.search_input = QLineEdit(self)
+        self.search_input.setObjectName("searchField")
         self.search_input.setPlaceholderText("搜索原文 / 译文 / ASR 别名…")
         self.search_input.setClearButtonEnabled(True)
         self.search_input.textChanged.connect(self._apply_filter)
@@ -114,7 +115,7 @@ class PresetEditorDialog(QDialog):
         self.table.setColumnWidth(0, 175)
         self.table.setColumnWidth(1, 155)
         self.table.verticalHeader().hide()
-        self.table.verticalHeader().setDefaultSectionSize(34)
+        self.table.verticalHeader().setDefaultSectionSize(38)
         self.table.setAlternatingRowColors(True)
         self.table.setShowGrid(False)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
@@ -344,11 +345,11 @@ class QuickTermDialog(QDialog):
         self.preset_name = preset_name
         self.setWindowTitle("快速添加术语")
         self.setStyleSheet(dialog_qss())
-        self.setMinimumWidth(440)
+        self.setMinimumWidth(460)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(16, 14, 16, 14)
-        root.setSpacing(9)
+        root.setContentsMargins(20, 18, 20, 18)
+        root.setSpacing(10)
 
         label_text = preset_name
         if presets.exists(preset_name):
