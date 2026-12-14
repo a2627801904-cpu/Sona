@@ -501,12 +501,16 @@ async def _read_upload_capped(file: UploadFile) -> bytes:
 
 
 def create_app(ctx: AppContext) -> FastAPI:
-    app = FastAPI(title="LiveSub-Hub", version="0.2.0")
+    app = FastAPI(title="声映 Sona", version="0.2.0")
     app.state.ctx = ctx
 
     @app.get("/", include_in_schema=False)
     async def index() -> FileResponse:
         return FileResponse(STATIC_DIR / "index.html")
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    async def favicon() -> FileResponse:
+        return FileResponse(STATIC_DIR / "icons" / "favicon.ico", media_type="image/x-icon")
 
     # --------------------------------------------------------- PWA assets
 

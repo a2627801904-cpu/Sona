@@ -47,7 +47,7 @@
     audioOut: $("audio-out"), audioMeta: $("audio-meta"),
     historyList: $("history-list"),
     serverAddr: $("server-addr"), tokenInput: $("token-input"),
-    connStatus: $("conn-status"), runStatus: $("run-status"),
+    connStatus: $("conn-status"), runStatus: $("run-status"), diagStatus: $("diag-status"),
     btnApplyServer: $("btn-apply-server"),
     wakeLockBtn: $("btn-wakelock"),
     btnZen: $("btn-zen"), btnZenExit: $("btn-zen-exit"),
@@ -63,6 +63,13 @@
   };
 
   const TARGET_LANGS = ["中文", "English", "日本語"];
+  const MODE_LABELS = {
+    ja: "日语对话",
+    en: "英语精听",
+    ja_cohere: "日语精听",
+    mixed: "多语混说",
+  };
+  const modeLabel = (key) => MODE_LABELS[key] || key || "-";
   let targetLang = localStorage.getItem("livesub_target") || "中文";
 
   // ------------------------------------------------------------- toast
@@ -338,7 +345,7 @@
       copyText(lineCopyPayload(node));
     }));
 
-    bar.appendChild(mkBtn("翻译台", "", () => {
+    bar.appendChild(mkBtn("去翻译", "", () => {
       const srcText = (node._rawSource || "").trim();
       if (!srcText) return;
       el.srcText.value = srcText;
@@ -347,7 +354,7 @@
       if (deskTab && deskTab.onclick) deskTab.onclick();
     }));
 
-    bar.appendChild(mkBtn("+术语", "accent", () => {
+    bar.appendChild(mkBtn("+词条", "accent", () => {
       const dst = node.querySelector(".dst");
       const dstText = (dst ? dst.textContent : "").trim();
       openTermModal(node._rawSource || "", dstText === "…" ? "" : dstText);
@@ -442,7 +449,7 @@
 
   function clearLines() {
     state.lines.clear();
-    el.subs.innerHTML = '<div class="empty"><span class="pulse"></span>等待语音输入</div>';
+    el.subs.innerHTML = '<div class="empty"><span class="pulse"></span>聆听中，静候声起</div>';
     el.latest.classList.add("hidden");
     state.atBottom = true;
   }
@@ -490,13 +497,13 @@
     if (!switching) state.pendingMode = null;
 
     if (switching) {
-      showBanner("模型切换中（约 20 秒）", false);
+      showBanner("正在切换听译语言，请稍候…", false);
       if (state.wsConnected) {
         el.dot.className = "dot warn";
         el.conn.textContent = "切换中";
       }
     } else if (s.asr_state === "error") {
-      showBanner("识别模型异常：" + (s.asr_error || "未知错误") + " · 点击当前模型可重试", true);
+      showBanner("听译引擎遇到异常：" + (s.asr_error || "请稍后重试") + " · 点击当前语言可重试", true);
       if (state.wsConnected) {
         el.dot.className = "dot err";
         el.conn.textContent = "引擎异常";
@@ -517,25 +524,28 @@
 
     renderModes(s);
     fillPresets(el.preset, s.presets, s.pipeline ? s.pipeline.preset : "");
-    fillPresets(el.deskPreset, s.presets, "", "跟随当前预设");
+    fillPresets(el.deskPreset, s.presets, "", "跟随当前场景");
 
     const p = s.pipeline || {};
     const paused = !!p.paused;
     el.icPause.classList.toggle("hidden", paused);
     el.icPlay.classList.toggle("hidden", !paused);
-    el.pause.title = paused ? "恢复监听" : "暂停监听";
+    el.pause.title = paused ? "继续识别" : "暂停识别";
     el.pause.classList.toggle("on", paused);
 
     const lat = p.latency || {};
     const last = lat.last;
+    const stateText = s.asr_state === "ready" ? (paused ? "已暂停" : "聆听中")
+      : s.asr_state === "switching" ? "切换中"
+      : s.asr_state === "error" ? "异常" : "准备中";
     if (last) {
       el.stats.textContent =
-        `${s.asr_mode} · ${s.asr_state} · ASR ${Math.round(last.asr_ms || 0)}ms · ` +
-        `MT ${Math.round(last.mt_ms || 0)}ms · P50 ${Math.round(lat.p50_e2e_ms || 0)}ms`;
+        `${modeLabel(s.asr_mode)} · ${stateText} · 听写 ${Math.round(last.asr_ms || 0)}ms · ` +
+        `翻译 ${Math.round(last.mt_ms || 0)}ms`;
     } else {
       el.stats.textContent =
-        `${s.asr_mode} · ${s.asr_state} · ${s.device_used || "-"} · ` +
-        `MT ${s.mt_ready ? "就绪" : "未就绪"}`;
+        `${modeLabel(s.asr_mode)} · ${stateText} · ` +
+        `翻译引擎${s.mt_ready ? "已就绪" : "准备中"}`;
     }
     renderConnStatus();
   }
@@ -548,12 +558,13 @@
       const b = document.createElement("button");
       b.type = "button";
       const active = mode === s.asr_mode;
+      b.dataset.mode = mode;
       b.className = "chip" + (active ? " active" : "") +
         (switching && mode === state.pendingMode ? " busy" : "");
-      b.textContent = mode;
+      b.textContent = modeLabel(mode);
       b.disabled = switching;
       b.onclick = () => switchMode(mode);
-      if (errored && active) b.title = "点击重试当前模型";
+      if (errored && active) b.title = "点击重试当前语言";
       el.modes.appendChild(b);
     });
   }
@@ -597,7 +608,7 @@
       state.pendingMode = mode;
       if (state.status) renderModes(state.status);
       Array.from(el.modes.children).forEach((b) => (b.disabled = true));
-      showBanner("模型切换中（约 20 秒）", false);
+      showBanner("正在切换听译语言，请稍候…", false);
     }
     try {
       const res = await api("/api/asr/mode", {
@@ -607,7 +618,7 @@
       });
       if (res && res.instant) {
         renderStatus(res);
-        toast(`已秒切至 ${mode}`);
+        toast(`已切换至 ${modeLabel(mode)}`);
       }
     } catch (err) {
       toast("切换失败：" + err.message);
@@ -674,9 +685,9 @@
       });
       if (snap.length) {
         state.clearedSnapshot = snap;
-        toast("已清屏", 5000, "撤销", restoreClearedLines);
+        toast("已清空字幕", 5000, "撤销", restoreClearedLines);
       }
-    } catch (err) { toast("清屏失败：" + err.message); }
+    } catch (err) { toast("清空失败：" + err.message); }
   };
 
   $("btn-font-up").onclick = () => bumpFont(2, true);
@@ -698,7 +709,7 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ preset: el.preset.value }),
       });
-    } catch (err) { toast("预设切换失败：" + err.message); }
+    } catch (err) { toast("切换场景失败：" + err.message); }
   };
 
   el.displayMode.value = state.displayMode;
@@ -750,7 +761,7 @@
       });
       el.deskOut.textContent = res.translation || "（空）";
       el.deskMeta.textContent =
-        `${res.latency_ms} ms · 术语 ${res.glossary_terms || 0}` +
+        `${res.latency_ms} ms · 命中词条 ${res.glossary_terms || 0}` +
         (res.note ? " · " + res.note : "");
       pushHistory(text, res.translation || "");
     } catch (err) {
@@ -844,7 +855,7 @@
     if (tokens.length) {
       const hint = document.createElement("div");
       hint.className = "term-chips-hint";
-      hint.textContent = "轻点词块填入原文 · 再点或 Shift+点击填入错听别名";
+      hint.textContent = "轻点词块直填词条 · 再点或 Shift+点击记为常见误识词";
       el.termChips.appendChild(hint);
       tokens.forEach((tok) => {
         const chip = document.createElement("button");
@@ -876,7 +887,7 @@
     const source = el.termSource.value.trim();
     const target = el.termTarget.value.trim();
     if (!source || !target) {
-      toast("请填写原文与译文");
+      toast("请填写标准词条与期望译法");
       return;
     }
     const s = state.status || {};
@@ -896,9 +907,9 @@
       });
       el.termModal.classList.add("hidden");
       if (res && res.lint && res.lint.length) {
-        toast(`已保存（含 ${res.lint.length} 条校验提醒）`);
+        toast(`词条已保存（含 ${res.lint.length} 条提醒）`);
       } else {
-        toast("术语已保存并生效");
+        toast("词条已保存并立即生效");
       }
     } catch (err) {
       el.termLint.textContent = "保存失败：" + err.message;
@@ -939,7 +950,7 @@
       el.audioOut.textContent =
         (res.text || "（未识别到语音）") + (res.translation ? "\n" + res.translation : "");
       el.audioMeta.textContent =
-        `ASR ${res.asr_ms} ms` + (res.mt_ms ? ` · MT ${res.mt_ms} ms` : "") +
+        `听写 ${res.asr_ms} ms` + (res.mt_ms ? ` · 翻译 ${res.mt_ms} ms` : "") +
         (res.filtered ? ` · 已过滤：${res.filtered}` : "");
       if (res.text) pushHistory(res.text, res.translation || "");
     } catch (err) {
@@ -997,7 +1008,7 @@
 
   if (!window.isSecureContext || !navigator.mediaDevices) {
     el.mic.disabled = true;
-    el.micHint.textContent = "非 HTTPS 环境无法录麦，请用「上传音频」";
+    el.micHint.textContent = "当前非加密连接，暂不支持直接录音，可使用「导入音频」";
   } else {
     el.mic.onclick = async () => {
       if (recorder && recorder.state === "recording") {
@@ -1033,25 +1044,31 @@
 
   function renderConnStatus() {
     if (!state.status) {
-      el.connStatus.textContent = "尚未收到服务器状态";
+      el.connStatus.textContent = "正在等待主机响应…";
       el.runStatus.textContent = "";
+      el.diagStatus.textContent = "";
       return;
     }
     const s = state.status;
     const p = s.pipeline || {};
     const lat = p.latency || {};
     el.connStatus.innerHTML =
-      `当前：<b>${escHtml(base())}</b><br>` +
-      `局域网：<b>${escHtml(s.base_url || "-")}</b> · 口令：${s.auth_required ? "需要" : "免密"}`;
-    const latLine = lat.samples
-      ? `<br>延迟：P50 <b>${Math.round(lat.p50_e2e_ms || 0)}ms</b> · P95 <b>${Math.round(lat.p95_e2e_ms || 0)}ms</b> (${lat.samples} 句)`
-      : "";
+      `当前主机：<b>${escHtml(base())}</b><br>` +
+      `局域网地址：<b>${escHtml(s.base_url || "-")}</b> · 访问口令：${s.auth_required ? "已开启" : "未开启"}`;
+    const asrReadyText = s.asr_state === "ready" ? "已就绪"
+      : s.asr_state === "switching" ? "切换中"
+      : s.asr_state === "error" ? "异常" : "准备中";
     el.runStatus.innerHTML =
-      `ASR：<b>${escHtml(s.asr_state)} / ${escHtml(s.asr_mode)}</b> · 翻译：${s.mt_ready ? "就绪" : "未就绪"}<br>` +
-      `设备：${escHtml(s.device_used || "-")}` +
-      `<br>队列 ${p.asr_queue || 0} · 丢弃 ${p.asr_dropped || 0} · 分段 ${p.vad_segments || 0} · 强切 ${p.vad_forced_cuts || 0} · 重启 ${s.asr_restarts || 0}/${s.mt_restarts || 0}` +
-      latLine +
+      `听译语言：<b>${escHtml(modeLabel(s.asr_mode))}（${asrReadyText}）</b><br>` +
+      `翻译引擎：<b>${s.mt_ready ? "已就绪" : "准备中"}</b>` +
       (s.device_warning ? `<br><span class="hint">${escHtml(s.device_warning)}</span>` : "");
+    const latLine = lat.samples
+      ? `<br>端到端延迟：P50 <b>${Math.round(lat.p50_e2e_ms || 0)}ms</b> · P95 <b>${Math.round(lat.p95_e2e_ms || 0)}ms</b>（${lat.samples} 句）`
+      : "";
+    el.diagStatus.innerHTML =
+      `引擎状态：${escHtml(s.asr_state)} / ${escHtml(s.asr_mode)} · 计算设备：${escHtml(s.device_used || "-")}` +
+      `<br>队列 ${p.asr_queue || 0} · 丢弃 ${p.asr_dropped || 0} · 分段 ${p.vad_segments || 0} · 强切 ${p.vad_forced_cuts || 0} · 自愈重启 ${s.asr_restarts || 0}/${s.mt_restarts || 0}` +
+      latLine;
   }
 
   el.serverAddr.value = state.serverBase.replace(/^https?:\/\//, "");

@@ -1,7 +1,7 @@
 {
-  "name": "LiveSub-Hub",
-  "short_name": "LiveSub",
-  "description": "本地离线语音识别与翻译中心 · 字幕屏 / 翻译台",
+  "name": "声映 Sona",
+  "short_name": "声映",
+  "description": "声起字映，本地实时双语字幕与翻译",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

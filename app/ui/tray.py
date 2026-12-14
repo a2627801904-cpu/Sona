@@ -37,12 +37,21 @@ def _draw_icon() -> QIcon:
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.Antialiasing, True)
     painter.setPen(Qt.NoPen)
-    painter.setBrush(QColor(18, 22, 28))
-    painter.drawRoundedRect(2, 2, 60, 60, 14, 14)
-    painter.setBrush(QColor(77, 163, 255))
-    painter.drawRoundedRect(14, 22, 36, 6, 3, 3)
-    painter.setBrush(QColor(255, 255, 255))
-    painter.drawRoundedRect(14, 36, 26, 6, 3, 3)
+    # Obsidian squircle body matching 声映 Sona icon system
+    painter.setBrush(QColor(18, 20, 26))
+    painter.drawRoundedRect(3, 3, 58, 58, 15, 15)
+    # 3 Apple-Blue resonance bars (声)
+    painter.setBrush(QColor(10, 132, 255))
+    painter.drawRoundedRect(17, 17, 6, 13, 3, 3)
+    painter.setBrush(QColor(90, 200, 250))
+    painter.drawRoundedRect(29, 13, 6, 21, 3, 3)
+    painter.setBrush(QColor(10, 132, 255))
+    painter.drawRoundedRect(41, 17, 6, 13, 3, 3)
+    # 2 luminous bilingual subtitle bars (映)
+    painter.setBrush(QColor(215, 220, 232, 195))
+    painter.drawRoundedRect(18, 39, 28, 4, 2, 2)
+    painter.setBrush(QColor(245, 245, 247))
+    painter.drawRoundedRect(12, 46, 40, 5, 2.5, 2.5)
     painter.end()
     return QIcon(pixmap)
 
@@ -66,31 +75,33 @@ class TrayIcon(QSystemTrayIcon):
         self.on_quit = on_quit
         self.modes = modes
 
-        self.setToolTip("LiveSub-Hub")
+        self.setToolTip("声映 Sona")
         menu = QMenu()
 
-        self.show_action = QAction("隐藏字幕", menu)
+        self.show_action = QAction("隐藏字幕浮窗", menu)
         self.show_action.triggered.connect(overlay.toggle_visible)
         menu.addAction(self.show_action)
 
-        reset_action = QAction("重置悬浮窗位置到屏幕中央", menu)
+        reset_action = QAction("浮窗居中复位", menu)
         reset_action.triggered.connect(self._reset_position)
         menu.addAction(reset_action)
 
-        self.click_action = QAction("开启鼠标穿透", menu)
+        self.click_action = QAction("锁定浮窗（点击穿透）", menu)
         self.click_action.triggered.connect(overlay.toggle_click_through)
         menu.addAction(self.click_action)
 
-        self.pause_action = QAction("暂停监听", menu)
+        self.pause_action = QAction("暂停识别", menu)
         self.pause_action.triggered.connect(overlay.toggle_pause)
         menu.addAction(self.pause_action)
 
         menu.addSeparator()
-        mode_menu = menu.addMenu("识别模型")
+        mode_menu = menu.addMenu("听译语言")
         self.mode_group = QActionGroup(mode_menu)
         self.mode_group.setExclusive(True)
         self.mode_actions: dict[str, QAction] = {}
+        self._mode_labels: dict[str, str] = {}
         for key, label in modes:
+            self._mode_labels[key] = label
             action = QAction(label, mode_menu)
             action.setCheckable(True)
             action.triggered.connect(lambda _checked, k=key: controller.switch_mode(k))
@@ -99,16 +110,16 @@ class TrayIcon(QSystemTrayIcon):
             self.mode_actions[key] = action
 
         menu.addSeparator()
-        pair_action = QAction("打开手机配对二维码", menu)
+        pair_action = QAction("连接副屏…", menu)
         pair_action.triggered.connect(on_pair)
         menu.addAction(pair_action)
 
-        web_action = QAction("在浏览器打开本机 Web 界面", menu)
+        web_action = QAction("在浏览器中打开", menu)
         web_action.triggered.connect(on_open_web)
         menu.addAction(web_action)
 
         menu.addSeparator()
-        quit_action = QAction("退出程序", menu)
+        quit_action = QAction("退出声映", menu)
         quit_action.triggered.connect(on_quit)
         menu.addAction(quit_action)
 
@@ -126,18 +137,20 @@ class TrayIcon(QSystemTrayIcon):
         switching = status.get("asr_state") == "switching"
         paused = bool((status.get("pipeline") or {}).get("paused"))
 
-        self.pause_action.setText("恢复监听" if paused else "暂停监听")
+        self.pause_action.setText("继续识别" if paused else "暂停识别")
         shown = self.overlay.isVisible() and self.overlay.windowOpacity() > 0.01
-        self.show_action.setText("隐藏字幕" if shown else "显示/置顶悬浮窗")
+        self.show_action.setText("隐藏字幕浮窗" if shown else "显示字幕浮窗")
         self.click_action.setText(
-            "关闭鼠标穿透" if self.overlay.click_through else "开启鼠标穿透"
+            "解锁浮窗" if self.overlay.click_through else "锁定浮窗（点击穿透）"
         )
+        mode_key = str(status.get("asr_mode", ""))
         for key, action in self.mode_actions.items():
-            action.setChecked(key == status.get("asr_mode"))
+            action.setChecked(key == mode_key)
             action.setEnabled(not switching)
 
+        mode_name = self._mode_labels.get(mode_key, mode_key or "-")
         self.setToolTip(
-            f"LiveSub-Hub · {status.get('asr_mode', '-')}"
+            f"声映 Sona · {mode_name}"
             + (" · 切换中…" if switching else "")
             + (" · 已暂停" if paused else "")
         )

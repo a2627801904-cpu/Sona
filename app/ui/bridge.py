@@ -61,37 +61,37 @@ class UiController:
         async def run() -> None:
             self.ctx.begin_switch(mode)
 
-        self._submit(f"切换模型 {mode}", run)
+        self._submit("切换听译语言", run)
 
     def set_preset(self, name: str) -> None:
         async def run() -> None:
             await self.ctx.set_preset(name)
 
-        self._submit(f"切换预设 {name}", run)
+        self._submit("切换词库场景", run)
 
     def set_paused(self, value: bool) -> None:
         async def run() -> None:
             await self.ctx.set_paused(value)
 
-        self._submit("暂停/恢复监听", run)
+        self._submit("暂停或继续识别", run)
 
     def set_streaming(self, enabled: bool) -> None:
         async def run() -> None:
             await self.ctx.set_streaming_enabled(enabled)
 
-        self._submit("切换流式出字", run)
+        self._submit("切换边说边译", run)
 
     def set_vad(self, value: float) -> None:
         async def run() -> None:
             await self.ctx.set_vad_threshold(value)
 
-        self._submit("调整 VAD 灵敏度", run)
+        self._submit("调整收音灵敏度", run)
 
     def set_device(self, name: str) -> None:
         async def run() -> None:
             await self.ctx.set_audio_device(name)
 
-        self._submit("切换音频设备", run)
+        self._submit("切换音源设备", run)
 
     def clear(self) -> None:
         async def run() -> None:
@@ -106,7 +106,7 @@ class UiController:
             self.ctx.presets.save(name, glossary, keywords, label)
             await self.ctx.broadcast_status()
 
-        self._submit(f"保存预设 {name}", run)
+        self._submit("保存词库", run)
 
     def request_stop(self) -> None:
         self.stopping = True

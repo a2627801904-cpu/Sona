@@ -1,16 +1,17 @@
-/* LiveSub-Hub service worker: offline shell for the PWA home screen.
+/* 声映 Sona service worker: offline shell for the PWA home screen.
  *
- * Strategy: cache-first for the static app shell only. Live data (/api/,
- * /v1/) and any URL carrying a token are NEVER intercepted
+ * Strategy: network-first with cache fallback for the static app shell only.
+ * Live data (/api/, /v1/) and any URL carrying a token are NEVER intercepted
  * or cached (P2-7: no stale downloads, no credentials in CacheStorage).
  */
 
-const CACHE = "livesub-hub-v7";
+const CACHE = "sona-v8";
 const SHELL = [
   "/",
   "/static/style.css",
   "/static/app.js",
   "/static/manifest.webmanifest",
+  "/static/icons/favicon-32.png",
   "/static/icons/icon-192.png",
   "/static/icons/icon-512.png",
 ];

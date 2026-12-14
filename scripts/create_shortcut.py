@@ -29,7 +29,7 @@ link.TargetPath = "%s"
 link.WorkingDirectory = "%s"
 link.IconLocation = "%s, 0"
 link.WindowStyle = 1
-link.Description = "LiveSub-Hub 本地语音翻译中心"
+link.Description = "声映 Sona · 声起字映，本地实时双语字幕"
 link.Save
 """
 
@@ -45,7 +45,7 @@ def desktop_dir() -> Path:
     return Path(buffer.value)
 
 
-def create(target: Path, name: str = "LiveSub-Hub.lnk") -> Path:
+def create(target: Path, name: str = "声映 Sona.lnk") -> Path:
     if not target.exists():
         raise SystemExit(f"target exe not found: {target}")
     shortcut = desktop_dir() / name
@@ -77,7 +77,7 @@ def create(target: Path, name: str = "LiveSub-Hub.lnk") -> Path:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", type=Path, default=DEFAULT_TARGET)
-    parser.add_argument("--name", default="LiveSub-Hub.lnk")
+    parser.add_argument("--name", default="声映 Sona.lnk")
     args = parser.parse_args()
     shortcut = create(args.target, args.name)
     print(f"[shortcut] OK  {shortcut}  ->  {args.target}")

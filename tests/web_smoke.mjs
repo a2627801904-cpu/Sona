@@ -232,7 +232,7 @@ Object.defineProperty(subsEl, "innerHTML", {
   get() { return this._html; },
   set(v) {
     this._html = String(v); this._q = {}; this.children = [];
-    if (String(v).includes("等待语音输入")) emptyResets++;
+    if (String(v).includes("静候声起")) emptyResets++;
   },
 });
 
@@ -410,9 +410,23 @@ const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}]/u;
 check("html has no emoji", !emojiRe.test(html));
 check("html uses inline SVG icons", (html.match(/<svg/g) || []).length >= 10);
 check("no setInterval in app.js", !/\bsetInterval\s*\(/.test(appJs));
-check("sw cache bumped to v7", swJs.includes("livesub-hub-v7"));
+check("sw cache bumped to sona-v8", swJs.includes("sona-v8"));
 check("html declares dark color-scheme meta", html.includes('name="color-scheme" content="dark"'));
 check("css uses @starting-style and prefers-reduced-motion", css.includes("@starting-style") && css.includes("prefers-reduced-motion"));
+
+// Brand & icon system verification
+const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "app/server/static/manifest.webmanifest"), "utf8"));
+check("html branded as 声映 Sona with inline brand mark", html.includes("<title>声映 Sona</title>") && html.includes('class="brand-mark"'));
+check("manifest branded as 声映 Sona", manifest.name === "声映 Sona" && manifest.short_name === "声映");
+const requiredIcons = [
+  "assets/app_icon.ico",
+  "app/server/static/icons/icon-512.png",
+  "app/server/static/icons/icon-192.png",
+  "app/server/static/icons/apple-touch-icon.png",
+  "app/server/static/icons/favicon-32.png",
+  "app/server/static/icons/favicon.ico",
+];
+check("all desktop & Web/PWA icon assets exist", requiredIcons.every((p) => fs.existsSync(path.join(ROOT, p))));
 
 // ------------------------------------------------------- M3 features
 // WS heartbeat ping/pong & reconnect button
@@ -443,14 +457,14 @@ dispatch(statusMsg("BBB", {
   mode_models: { ja: "haas", en: "cohere", mixed: "cohere" },
 }));
 byId("banner").className = "banner hidden";
-const mixedChip = byId("modes").children.find((c) => c.textContent === "mixed");
+const mixedChip = byId("modes").children.find((c) => c.dataset.mode === "mixed");
 mixedChip.onclick();
 await new Promise((r) => setImmediate(r));
 await new Promise((r) => setImmediate(r));
 check(
   "instant same-model switch skips 20s banner and shows toast",
   byId("banner").classList.contains("hidden")
-    && byId("toast").textContent.includes("已秒切")
+    && byId("toast").textContent.includes("已切换至")
     && instantCalls.some((c) => String(c.body).includes("mixed")),
 );
 
@@ -511,7 +525,7 @@ dispatch({ type: "translation", id: 88, translation: "我们在黎那汐塔迎�
 const latestLine = subsEl.children[subsEl.children.length - 1];
 check("subtitle line binds double-click copy", typeof latestLine.ondblclick === "function");
 const actionsBar = latestLine.children[latestLine.children.length - 1];
-const addTermBtn = actionsBar.children.find((b) => b.textContent === "+术语");
+const addTermBtn = actionsBar.children.find((b) => b.textContent === "+词条");
 addTermBtn.onclick({ stopPropagation() {} });
 const termChips = byId("term-chips").children.filter((c) => c.classList.contains("term-chip"));
 const advBox = byId("term-adv");
@@ -550,6 +564,10 @@ const key1Subs = byId("tab-subs").classList.contains("active");
 check(
   "keyboard shortcuts choreograph zen/tabs and respect focused inputs",
   fToggledZen && inputIgnored && !sandbox.document.body.classList.contains("zen-mode") && key2Desk && key1Subs,
+);
+check(
+  "connection tab isolates diagnostics into #diag-status",
+  byId("run-status").innerHTML.includes("听译语言") && byId("diag-status").innerHTML.includes("引擎状态"),
 );
 
 console.log(failures === 0 ? "\nWEB SMOKE: ALL PASS" : `\nWEB SMOKE: ${failures} FAILURES`);

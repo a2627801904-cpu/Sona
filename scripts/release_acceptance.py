@@ -81,7 +81,7 @@ async def wait_ready(client: httpx.AsyncClient, timeout: float = 240.0, token: s
 
 def find_hud_hwnd() -> int:
     user32 = ctypes.windll.user32
-    return user32.FindWindowW(None, "LiveSub-Hub HUD")
+    return user32.FindWindowW(None, "声映 Sona") or user32.FindWindowW(None, "LiveSub-Hub HUD")
 
 
 async def phase_headless() -> None:

@@ -109,8 +109,8 @@ def notify_second_instance() -> None:
     MB_ICONINFORMATION = 0x00000040
     ctypes.windll.user32.MessageBoxW(
         0,
-        "LiveSub-Hub 已经在运行中。\n如看不到悬浮窗，请右键托盘图标选择"
-        "「重置悬浮窗位置到屏幕中央」。",
-        "LiveSub-Hub",
+        "声映 Sona 已在运行中。\n如果暂时看不到字幕浮窗，请右键托盘图标选择"
+        "「浮窗居中复位」。",
+        "声映 Sona",
         MB_OK | MB_ICONINFORMATION,
     )

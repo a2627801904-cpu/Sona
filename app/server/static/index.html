@@ -8,17 +8,29 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="LiveSub-Hub" />
+  <meta name="apple-mobile-web-app-title" content="声映" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png" />
-  <link rel="icon" type="image/png" href="/static/icons/icon-192.png" />
-  <title>LiveSub-Hub</title>
+  <link rel="icon" type="image/x-icon" href="/static/icons/favicon.ico" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/icons/favicon-32.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png" />
+  <title>声映 Sona</title>
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
   <!-- 全局状态头：项目名 + 在线点 + 紧凑操作 -->
   <header class="topbar">
-    <div class="brand">LiveSub-Hub</div>
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+        <rect x="6" y="5.5" width="2.4" height="5.5" rx="1.2" fill="#0A84FF"/>
+        <rect x="10.8" y="3.5" width="2.4" height="9.5" rx="1.2" fill="#5AC8FA"/>
+        <rect x="15.6" y="5.5" width="2.4" height="5.5" rx="1.2" fill="#0A84FF"/>
+        <rect x="6.5" y="15.2" width="11" height="1.9" rx="0.95" fill="rgba(235,235,245,0.68)"/>
+        <rect x="4" y="18.6" width="16" height="2.4" rx="1.2" fill="#F5F5F7"/>
+      </svg>
+      <span class="brand-cn">声映</span>
+      <span class="brand-en">Sona</span>
+    </div>
     <div class="conn conn-pill">
       <span id="conn-dot" class="dot"></span>
       <span id="conn-text">连接中</span>
@@ -43,12 +55,12 @@
         </button>
       </div>
       <div class="subs-toolbar">
-        <div id="modes" class="seg" role="group" aria-label="识别模型"></div>
-        <select id="preset" class="select slim" aria-label="术语预设"></select>
-        <select id="display-mode" class="select slim" aria-label="显示模式">
+        <div id="modes" class="seg" role="group" aria-label="听译语言"></div>
+        <select id="preset" class="select slim" aria-label="词库场景"></select>
+        <select id="display-mode" class="select slim" aria-label="显示方式">
           <option value="bilingual">双语</option>
-          <option value="source">原文</option>
-          <option value="translation">译文</option>
+          <option value="source">仅原文</option>
+          <option value="translation">仅译文</option>
         </select>
         <span class="spacer"></span>
         <button id="btn-font-down" class="icon-btn" type="button" title="缩小字号" aria-label="缩小字号">
@@ -57,7 +69,7 @@
         <button id="btn-font-up" class="icon-btn" type="button" title="放大字号" aria-label="放大字号">
           <svg viewBox="0 0 16 16" width="16" height="16"><path d="M2.5 12 6 4h1.2L10.7 12M3.9 9.4h5.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M12.5 6.5v4M10.5 8.5h4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
         </button>
-        <button id="btn-pause" class="icon-btn" type="button" title="暂停监听" aria-label="暂停监听">
+        <button id="btn-pause" class="icon-btn" type="button" title="暂停识别" aria-label="暂停识别">
           <svg id="ic-pause" viewBox="0 0 16 16" width="16" height="16"><path d="M5.5 4v8M10.5 4v8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
           <svg id="ic-play" viewBox="0 0 16 16" width="16" height="16" class="hidden"><path d="M5.5 4.2v7.6L11.5 8z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
         </button>
@@ -67,7 +79,7 @@
         <button id="btn-zen" class="icon-btn" type="button" title="影院沉浸模式" aria-label="影院沉浸模式">
           <svg viewBox="0 0 16 16" width="16" height="16"><path d="M3 6V3.5h2.5M13 6V3.5h-2.5M3 10v2.5h2.5M13 10v2.5h-2.5" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
-        <button id="btn-clear" class="icon-btn" type="button" title="清屏" aria-label="清屏">
+        <button id="btn-clear" class="icon-btn" type="button" title="清空字幕" aria-label="清空字幕">
           <svg viewBox="0 0 16 16" width="16" height="16"><path d="M3 4.5h10M6.5 4.5V3.2h3v1.3M4.5 4.5l.7 8.3h5.6l.7-8.3M6.7 7v3.6M9.3 7v3.6" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
       </div>
@@ -82,11 +94,11 @@
           <button class="seg-btn" data-lang="English" type="button">英</button>
           <button class="seg-btn" data-lang="日本語" type="button">日</button>
         </div>
-        <select id="desk-preset" class="select slim" aria-label="术语预设"></select>
+        <select id="desk-preset" class="select slim" aria-label="词库场景"></select>
       </div>
 
       <div class="desk-io">
-        <textarea id="src-text" class="src-input" rows="4" placeholder="输入要翻译的文本"></textarea>
+        <textarea id="src-text" class="src-input" rows="4" placeholder="输入或粘贴要翻译的内容"></textarea>
         <div class="src-foot">
           <span id="src-count" class="count mono">0</span>
           <button id="btn-src-clear" class="text-btn" type="button">清空</button>
@@ -109,7 +121,7 @@
         </button>
         <label class="strip-btn" for="audio-file">
           <svg viewBox="0 0 16 16" width="16" height="16"><path d="M8 10.5V3.5M5 6l3-3 3 3M3.5 12.5h9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          上传音频
+          导入音频
         </label>
         <input id="audio-file" type="file" accept="audio/*" class="hidden" />
         <span id="mic-hint" class="hint"></span>
@@ -118,7 +130,7 @@
       <div id="audio-meta" class="meta mono"></div>
 
       <details id="history-box" class="history">
-        <summary>最近翻译</summary>
+        <summary>翻译记录</summary>
         <div id="history-list" class="history-list"></div>
       </details>
     </section>
@@ -126,7 +138,7 @@
     <!-- ============================================ Tab 3 · 连接 -->
     <section id="tab-conn" class="panel">
       <div class="group">
-        <div class="group-title">服务器</div>
+        <div class="group-title">连接主机</div>
         <div class="group-card">
           <div class="setting-row">
             <label class="setting-label" for="server-addr">地址</label>
@@ -134,7 +146,7 @@
           </div>
           <div class="setting-row">
             <label class="setting-label" for="token-input">口令</label>
-            <input id="token-input" class="input mono" type="password" placeholder="auth_token（可选）" />
+            <input id="token-input" class="input mono" type="password" placeholder="访问口令（未开启可留空）" />
           </div>
           <div class="setting-row end">
             <button id="btn-apply-server" class="primary-btn" type="button">保存并连接</button>
@@ -147,13 +159,17 @@
         <div class="group-title">运行状态</div>
         <div class="group-card">
           <div id="run-status" class="meta conn-detail"></div>
+          <details class="diag-box">
+            <summary>高级诊断</summary>
+            <div id="diag-status" class="meta conn-detail mono"></div>
+          </details>
         </div>
       </div>
 
       <div class="group">
-        <div class="group-title">快捷键</div>
+        <div class="group-title">快捷操作</div>
         <div class="group-card">
-          <div class="meta conn-detail mono">桌面：Ctrl+Alt+T 穿透 · Ctrl+Alt+P 暂停 · Ctrl+Alt+H 显隐 · 双击复制 · Ctrl/Shift+滚轮调字号与底框<br>网页：Space 暂停 · F 沉浸 · +/- 字号 · C 复制最新 · 1-3 切页 · Esc 退出</div>
+          <div class="meta conn-detail mono">桌面：Ctrl+Alt+T 锁定浮窗 · Ctrl+Alt+P 暂停 · Ctrl+Alt+H 显隐 · 双击复制 · Ctrl/Shift+滚轮调字号与透度<br>网页：Space 暂停 · F 沉浸 · +/- 字号 · C 复制最新 · 1-3 切页 · Esc 退出</div>
         </div>
       </div>
     </section>
@@ -178,33 +194,33 @@
   <!-- 401 口令模态框（替代原生 prompt） -->
   <div id="auth-modal" class="modal-mask hidden" role="dialog" aria-modal="true" aria-label="访问口令">
     <div class="modal">
-      <div class="modal-title">需要访问口令</div>
-      <input id="auth-input" class="input mono" type="password" placeholder="auth_token" />
+      <div class="modal-title">请输入访问口令</div>
+      <input id="auth-input" class="input mono" type="password" placeholder="访问口令" />
       <div class="modal-actions">
         <button id="auth-cancel" class="text-btn" type="button">取消</button>
-        <button id="auth-ok" class="primary-btn" type="button">确定</button>
+        <button id="auth-ok" class="primary-btn" type="button">连接</button>
       </div>
     </div>
   </div>
 
-  <!-- 快速添加术语模态框 -->
-  <div id="term-modal" class="modal-mask hidden" role="dialog" aria-modal="true" aria-label="快速添加术语">
+  <!-- 快速添加词条模态框 -->
+  <div id="term-modal" class="modal-mask hidden" role="dialog" aria-modal="true" aria-label="添加词条">
     <div class="modal wide">
       <div class="modal-title">
-        <span>快速添加术语</span>
+        <span>添加词条</span>
         <span id="term-preset-label" class="term-badge"></span>
       </div>
       <div id="term-preview" class="term-preview hidden"></div>
       <div id="term-chips" class="term-chips hidden"></div>
-      <label class="field-label" for="term-source">规范原文（source，必填）</label>
+      <label class="field-label" for="term-source">标准词条</label>
       <input id="term-source" class="input" placeholder="例如：Cartethyia 或 吟霖" />
-      <label class="field-label" for="term-target">中文译文（target，必填）</label>
+      <label class="field-label" for="term-target">期望译法</label>
       <input id="term-target" class="input" placeholder="例如：卡提希娅 或 吟霖" />
       <details id="term-adv" class="term-adv">
-        <summary>高级：ASR 错听别名与日语读音</summary>
-        <label class="field-label" for="term-alias">ASR 错听别名（可选，逗号分隔）</label>
+        <summary>高级：常见误识词与日语读音</summary>
+        <label class="field-label" for="term-alias">常见误识词（选填，逗号分隔）</label>
         <input id="term-alias" class="input" placeholder="例如：Cartesia, Kartethyia" />
-        <label class="field-label" for="term-keyword">Haas 日语读音（可选，写法=读音）</label>
+        <label class="field-label" for="term-keyword">日语读音标注（选填，格式：写法=读音）</label>
         <input id="term-keyword" class="input" placeholder="例如：吟霖=いんりん" />
       </details>
       <div id="term-lint" class="lint-note hidden"></div>

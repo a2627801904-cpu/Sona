@@ -20,7 +20,7 @@ asr:
   chunking_strategy: false # 保持关闭，避免与本地 VAD 重复切分
   modes:
     ja:
-      label: "日语 Haas-ja"
+      label: "日语对话"
       model: "haas-ja-v1.0-dialogue"
       http_model: "Haas-ja-v1.0-dialogue"   # 大小写敏感，必须与 /v1/models 返回的 id 一致
       language: "ja"
@@ -28,7 +28,7 @@ asr:
       transcript_mode: ""                    # Haas 不接受该参数，留空
       preset: "wuwa_jp"
     en:
-      label: "英语 Cohere2"
+      label: "英语精听"
       model: "cohere-transcribe-2.0:q4_k"
       http_model: "cohere-transcribe-2.0"
       language: "en"                         # 短切片必须显式传语种，auto 易误判
@@ -36,7 +36,7 @@ asr:
       transcript_mode: "clean"               # 过滤口癖与结巴
       preset: "fps_en"
     ja_cohere:
-      label: "日语 Cohere2"
+      label: "日语精听"
       model: "cohere-transcribe-2.0:q4_k"
       http_model: "cohere-transcribe-2.0"
       language: "ja"
@@ -44,7 +44,7 @@ asr:
       transcript_mode: "clean"
       preset: "wuwa_jp"
     mixed:
-      label: "混说 Cohere2"
+      label: "多语混说"
       model: "cohere-transcribe-2.0:q4_k"
       http_model: "cohere-transcribe-2.0"
       language: "auto"                       # 仅混说模式传 auto

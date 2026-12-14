@@ -111,7 +111,7 @@ HOTKEY_CLICK_THROUGH = 1
 HOTKEY_PAUSE = 2
 HOTKEY_VISIBLE = 3
 
-STARTUP_HINT = "加载中..."
+STARTUP_HINT = "准备中…"
 LOCATE_SEC = 2.0
 
 _WRAP_TOKEN_RE = re.compile(r"[A-Za-z0-9_'-]+|\s+|.")
@@ -619,7 +619,7 @@ class SubtitleOverlay(QWidget):
         super().__init__(None)
         self.state = state
         self.controller = controller
-        self.setWindowTitle("LiveSub-Hub HUD")
+        self.setWindowTitle("声映 Sona")
         self.setWindowFlags(
             Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
         )
@@ -673,7 +673,7 @@ class SubtitleOverlay(QWidget):
             self._mode_short_label(modes[0][0] if modes else ""), self.hover_dock
         )
         self.dock_mode_btn.setObjectName("dockModePill")
-        self.dock_mode_btn.setToolTip("点击快速切换识别模式")
+        self.dock_mode_btn.setToolTip("点击切换听译语言")
         self.dock_mode_btn.clicked.connect(self._cycle_mode)
         dock_layout.addWidget(self.dock_mode_btn)
 
@@ -685,21 +685,21 @@ class SubtitleOverlay(QWidget):
         self.dock_pause_btn = QPushButton("", self.hover_dock)
         self.dock_pause_btn.setIcon(make_symbol_icon("pause"))
         self.dock_pause_btn.setIconSize(icon_sz)
-        self.dock_pause_btn.setToolTip("暂停/恢复监听 (Ctrl+Alt+P)")
+        self.dock_pause_btn.setToolTip("暂停/继续识别 (Ctrl+Alt+P)")
         self.dock_pause_btn.clicked.connect(self._toggle_pause)
         dock_layout.addWidget(self.dock_pause_btn)
 
         self.dock_copy_btn = QPushButton("", self.hover_dock)
         self.dock_copy_btn.setIcon(make_symbol_icon("copy"))
         self.dock_copy_btn.setIconSize(icon_sz)
-        self.dock_copy_btn.setToolTip("复制最新一句字幕")
+        self.dock_copy_btn.setToolTip("复制当前字幕")
         self.dock_copy_btn.clicked.connect(self._copy_latest_subtitle)
         dock_layout.addWidget(self.dock_copy_btn)
 
         self.dock_term_btn = QPushButton("", self.hover_dock)
         self.dock_term_btn.setIcon(make_symbol_icon("plus"))
         self.dock_term_btn.setIconSize(icon_sz)
-        self.dock_term_btn.setToolTip("快速将错词加入当前术语表")
+        self.dock_term_btn.setToolTip("快速添加词条")
         self.dock_term_btn.clicked.connect(self._open_quick_term)
         dock_layout.addWidget(self.dock_term_btn)
 
@@ -707,7 +707,7 @@ class SubtitleOverlay(QWidget):
         self.dock_lock_btn.setCheckable(True)
         self.dock_lock_btn.setIcon(make_symbol_icon("unlock"))
         self.dock_lock_btn.setIconSize(icon_sz)
-        self.dock_lock_btn.setToolTip("开启鼠标穿透 (Ctrl+Alt+T)")
+        self.dock_lock_btn.setToolTip("锁定浮窗，开启点击穿透 (Ctrl+Alt+T)")
         self.dock_lock_btn.clicked.connect(self.toggle_click_through)
         dock_layout.addWidget(self.dock_lock_btn)
 
@@ -791,7 +791,7 @@ class SubtitleOverlay(QWidget):
         self.status_dot.setStyleSheet(status_dot_style(WARN))
         status_row.addWidget(self.status_dot)
 
-        self.status_title = QLabel("加载中…", self.popover)
+        self.status_title = QLabel("准备中…", self.popover)
         self.status_title.setProperty("class", "statusTitle")
         status_row.addWidget(self.status_title, 1)
 
@@ -809,24 +809,25 @@ class SubtitleOverlay(QWidget):
         # Control Center 2-tile hero actions
         hero_row = QHBoxLayout()
         hero_row.setSpacing(9)
-        self.pause_button = QPushButton("暂停监听", self.popover)
+        self.pause_button = QPushButton("暂停识别", self.popover)
         self.pause_button.setProperty("class", "heroTile")
         self.pause_button.setIcon(make_symbol_icon("pause"))
         self.pause_button.setIconSize(QSize(14, 14))
         self.pause_button.clicked.connect(self._toggle_pause)
         hero_row.addWidget(self.pause_button, 1)
 
-        self.click_button = QPushButton("鼠标穿透", self.popover)
+        self.click_button = QPushButton("锁定浮窗", self.popover)
         self.click_button.setProperty("class", "heroTile")
         self.click_button.setCheckable(True)
         self.click_button.setIcon(make_symbol_icon("unlock"))
         self.click_button.setIconSize(QSize(14, 14))
+        self.click_button.setToolTip("锁定时点击穿透浮窗，不干扰游戏或视频操作")
         self.click_button.clicked.connect(self.toggle_click_through)
         hero_row.addWidget(self.click_button, 1)
         root.addLayout(hero_row)
 
-        # Group Card 1: Engine & Terms
-        sec1 = QLabel("识别与术语", self.popover)
+        # Group Card 1: Language & Lexicon
+        sec1 = QLabel("听译与词库", self.popover)
         sec1.setProperty("class", "sectionTitle")
         root.addWidget(sec1)
 
@@ -839,20 +840,20 @@ class SubtitleOverlay(QWidget):
         g1 = QGridLayout()
         g1.setHorizontalSpacing(8)
         g1.setVerticalSpacing(8)
-        g1.addWidget(QLabel("模型", card1), 0, 0)
+        g1.addWidget(QLabel("语言", card1), 0, 0)
         self.mode_combo = _Combo(self, card1)
         for key, label in modes:
             self.mode_combo.addItem(label, key)
         self.mode_combo.currentIndexChanged.connect(self._mode_changed)
         g1.addWidget(self.mode_combo, 0, 1, 1, 2)
 
-        g1.addWidget(QLabel("预设", card1), 1, 0)
+        g1.addWidget(QLabel("场景", card1), 1, 0)
         self.preset_combo = _Combo(self, card1)
         for key, label in presets:
             self.preset_combo.addItem(label, key)
         self.preset_combo.currentIndexChanged.connect(self._preset_changed)
         g1.addWidget(self.preset_combo, 1, 1)
-        self.edit_terms_button = QPushButton("编辑术语", card1)
+        self.edit_terms_button = QPushButton("管理词库", card1)
         self.edit_terms_button.clicked.connect(self._open_preset_editor)
         g1.addWidget(self.edit_terms_button, 1, 2)
         c1_lay.addLayout(g1)
@@ -863,8 +864,9 @@ class SubtitleOverlay(QWidget):
 
         stream_row = QHBoxLayout()
         stream_row.setContentsMargins(0, 1, 0, 0)
-        stream_lbl = QLabel("流式实时出字", card1)
+        stream_lbl = QLabel("边说边译", card1)
         stream_lbl.setProperty("class", "rowLabel")
+        stream_lbl.setToolTip("开启后说话过程中实时预览草稿，停顿后定稿")
         stream_row.addWidget(stream_lbl, 1)
         self.streaming_check = AppleToggleSwitch(card1)
         self.streaming_check.setChecked(bool(self.state.get("streaming_enabled", True)))
@@ -893,7 +895,7 @@ class SubtitleOverlay(QWidget):
         self.display_combo.currentIndexChanged.connect(self._display_changed)
         top2.addWidget(self.display_combo, 1)
 
-        top2.addWidget(QLabel("行数", card2))
+        top2.addWidget(QLabel("条数", card2))
         self.lines_combo = _Combo(self, card2)
         for count in (1, 2, 3):
             self.lines_combo.addItem(f"{count} 条", count)
@@ -908,9 +910,10 @@ class SubtitleOverlay(QWidget):
         g2 = QGridLayout()
         g2.setHorizontalSpacing(10)
         g2.setVerticalSpacing(9)
-        g2.addWidget(QLabel("底框", card2), 0, 0)
+        g2.addWidget(QLabel("透度", card2), 0, 0)
         self.opacity_slider = QSlider(Qt.Horizontal, card2)
         self.opacity_slider.setRange(0, 85)
+        self.opacity_slider.setToolTip("字幕背景透度（0% 为纯浮空描边）")
         self.opacity_slider.valueChanged.connect(self._opacity_changed)
         g2.addWidget(self.opacity_slider, 0, 1)
         self.opacity_value_label = QLabel("35%", card2)
@@ -930,9 +933,12 @@ class SubtitleOverlay(QWidget):
         self.font_value_label.setFixedWidth(40)
         g2.addWidget(self.font_value_label, 1, 2)
 
-        g2.addWidget(QLabel("VAD", card2), 2, 0)
+        vad_lbl = QLabel("灵敏度", card2)
+        vad_lbl.setToolTip("收音灵敏度：调低更易捕捉轻声，调高更抗环境噪音")
+        g2.addWidget(vad_lbl, 2, 0)
         self.vad_slider = QSlider(Qt.Horizontal, card2)
         self.vad_slider.setRange(20, 90)
+        self.vad_slider.setToolTip("收音灵敏度：调低更易捕捉轻声，调高更抗环境噪音")
         self.vad_slider.valueChanged.connect(self._vad_changed)
         g2.addWidget(self.vad_slider, 2, 1)
         self.vad_value_label = QLabel("0.55", card2)
@@ -944,7 +950,7 @@ class SubtitleOverlay(QWidget):
         root.addWidget(card2)
 
         # Group Card 3: Audio & Companion
-        sec3 = QLabel("音频与副屏", self.popover)
+        sec3 = QLabel("声音与副屏", self.popover)
         sec3.setProperty("class", "sectionTitle")
         root.addWidget(sec3)
 
@@ -956,16 +962,16 @@ class SubtitleOverlay(QWidget):
 
         dev_row = QHBoxLayout()
         dev_row.setSpacing(8)
-        dev_row.addWidget(QLabel("设备", card3))
+        dev_row.addWidget(QLabel("音源", card3))
         self.device_combo = _Combo(self, card3)
-        self.device_combo.addItem("默认内录设备", "")
+        self.device_combo.addItem("跟随系统声音", "")
         for name in devices:
             self.device_combo.addItem(name, name)
         self.device_combo.currentIndexChanged.connect(self._device_changed)
         dev_row.addWidget(self.device_combo, 1)
         c3_lay.addLayout(dev_row)
 
-        self.pair_button = QPushButton("手机配对二维码", card3)
+        self.pair_button = QPushButton("连接副屏", card3)
         self.pair_button.setIcon(make_symbol_icon("qr"))
         self.pair_button.setIconSize(QSize(14, 14))
         self.pair_button.clicked.connect(self._open_pair)
@@ -976,9 +982,9 @@ class SubtitleOverlay(QWidget):
 
     @staticmethod
     def _mode_short_label(mode_key: str) -> str:
-        mapping = {"ja": "JA", "en": "EN", "mixed": "MIX"}
+        mapping = {"ja": "JA", "en": "EN", "ja_cohere": "JA+", "mixed": "MIX"}
         key = str(mode_key or "").strip().lower()
-        return mapping.get(key, key.upper()[:4] or "ASR")
+        return mapping.get(key, key.upper()[:4] or "AUTO")
 
     def _cycle_mode(self) -> None:
         if self._switching:
@@ -1033,12 +1039,12 @@ class SubtitleOverlay(QWidget):
 
     def _copy_latest_subtitle(self) -> None:
         if not self._entries:
-            self.toast.show_text("当前没有可复制的字幕", self, 1400)
+            self.toast.show_text("当前暂无可复制的字幕", self, 1400)
             return
         last = self._entries[-1]
         parts = [p for p in (last.get("source", "").strip(), last.get("translation", "").strip()) if p]
         if not parts:
-            self.toast.show_text("当前没有可复制的字幕", self, 1400)
+            self.toast.show_text("当前暂无可复制的字幕", self, 1400)
             return
         from PySide6.QtGui import QGuiApplication
 
@@ -1048,13 +1054,13 @@ class SubtitleOverlay(QWidget):
     def _open_quick_term(self) -> None:
         presets = getattr(self.controller.ctx, "presets", None)
         if presets is None:
-            self.toast.show_text("当前环境不支持编辑术语", self, 1600)
+            self.toast.show_text("当前环境暂不支持管理词库", self, 1600)
             return
         from app.ui.preset_dialog import QuickTermDialog
 
         current = self.preset_combo.currentData() or (presets.names()[0] if presets.names() else "")
         if not current:
-            self.toast.show_text("没有可用预设", self, 1600)
+            self.toast.show_text("暂无可用的词库场景", self, 1600)
             return
         last = self._entries[-1] if self._entries else {}
         dialog = QuickTermDialog(
@@ -1107,7 +1113,7 @@ class SubtitleOverlay(QWidget):
     def _on_preset_saved(self, name: str) -> None:
         self._refresh_preset_combo(name)
         self.controller.set_preset(name)
-        self.toast.show_text("术语已保存并生效", self)
+        self.toast.show_text("词条已保存并立即生效", self)
 
     def _on_preset_deleted(self, name: str) -> None:
         # 若删的是正在使用的预设，回退到模式默认/列表首个
@@ -1117,7 +1123,7 @@ class SubtitleOverlay(QWidget):
             fallback = self.preset_combo.currentData() or ""
             if fallback:
                 self.controller.set_preset(fallback)
-        self.toast.show_text(f"预设 {name} 已删除", self)
+        self.toast.show_text(f"场景词库「{name}」已移除", self)
 
     def _streaming_toggled(self) -> None:
         enabled = self.streaming_check.isChecked()
@@ -1338,18 +1344,18 @@ class SubtitleOverlay(QWidget):
             self.streaming_check.setChecked(bool(pipeline["streaming_enabled"]))
             self.streaming_check.blockSignals(False)
 
-        self.pause_button.setText("恢复监听" if self._paused else "暂停监听")
+        self.pause_button.setText("继续识别" if self._paused else "暂停识别")
         pause_icon = make_symbol_icon("play" if self._paused else "pause")
         self.pause_button.setIcon(pause_icon)
         self.dock_pause_btn.setIcon(pause_icon)
-        self.click_button.setText("退出穿透" if self._click_through else "鼠标穿透")
+        self.click_button.setText("解锁浮窗" if self._click_through else "锁定浮窗")
         lock_icon = make_symbol_icon("lock" if self._click_through else "unlock")
         self.click_button.setIcon(lock_icon)
         self.dock_lock_btn.setIcon(lock_icon)
         self.dock_lock_btn.setChecked(self._click_through)
 
-        # 唯一允许的画布小字：引擎加载期间一行「加载中...」；
-        # 就绪/出错/暂停等一律不画（错误细节收进 ⚙ 面板 tooltip）。
+        # 唯一允许的画布小字：引擎加载期间一行「准备中…」；
+        # 就绪/出错/暂停等一律不画（错误细节收进控制中心 tooltip）。
         asr_state = status.get("asr_state")
         if asr_state in {"starting", "stopped"} or self._switching or not status.get("mt_ready"):
             self.canvas.set_hint(STARTUP_HINT)
@@ -1357,7 +1363,7 @@ class SubtitleOverlay(QWidget):
             self.canvas.set_hint("")
         if asr_state == "error":
             self.mode_combo.setToolTip(
-                f"识别模型异常：{status.get('asr_error', '')} · 选择当前模型可重试"
+                f"听译引擎遇到异常：{status.get('asr_error', '')} · 重新选择当前语言可重试"
             )
         else:
             self.mode_combo.setToolTip("")
@@ -1375,51 +1381,51 @@ class SubtitleOverlay(QWidget):
         self.dock_mode_btn.setToolTip(
             f"当前：{mode_label} · 点击重试"
             if asr_state == "error"
-            else f"当前：{mode_label} · 点击切换下一模式"
+            else f"当前：{mode_label} · 点击切换听译语言"
         )
         self._position_dock()
         if asr_state == "error":
             self.status_dot.setStyleSheet(status_dot_style(ERR))
             self.dock_status_dot.setStyleSheet(status_dot_style(ERR))
-            self.dock_status_dot.setToolTip(f"识别异常：{status.get('asr_error', '')}")
-            self.status_title.setText(f"识别异常 · {mode_label}")
+            self.dock_status_dot.setToolTip(f"听译异常：{status.get('asr_error', '')}")
+            self.status_title.setText(f"听译异常 · {mode_label}")
             self.retry_button.show()
             err_sig = f"asr:{status.get('asr_error', '')}"
             if err_sig != self._last_error_sig:
                 self._last_error_sig = err_sig
                 if self.isVisible():
-                    self.toast.show_text("识别引擎异常，悬停点击 ⚙ → 重试 可恢复", self, 2800)
+                    self.toast.show_text("听译引擎遇到异常，右键打开控制中心点击「重试」可恢复", self, 2800)
         elif not status.get("mt_ready"):
             dot_c = ERR if status.get("mt_error") else WARN
             self.status_dot.setStyleSheet(status_dot_style(dot_c))
             self.dock_status_dot.setStyleSheet(status_dot_style(dot_c))
-            self.dock_status_dot.setToolTip(status.get("mt_error") or "翻译引擎加载中")
-            self.status_title.setText("翻译异常" if status.get("mt_error") else "翻译加载中…")
+            self.dock_status_dot.setToolTip(status.get("mt_error") or "翻译引擎准备中")
+            self.status_title.setText("翻译异常" if status.get("mt_error") else "翻译准备中…")
             self.retry_button.setVisible(bool(status.get("mt_error")))
             if status.get("mt_error"):
                 err_sig = f"mt:{status.get('mt_error')}"
                 if err_sig != self._last_error_sig:
                     self._last_error_sig = err_sig
                     if self.isVisible():
-                        self.toast.show_text("翻译引擎异常，等待自愈或点击重试", self, 2800)
+                        self.toast.show_text("翻译引擎异常，正在自动恢复或点击重试", self, 2800)
         elif self._switching or asr_state in {"starting", "stopped"}:
             self.status_dot.setStyleSheet(status_dot_style(WARN))
             self.dock_status_dot.setStyleSheet(status_dot_style(WARN))
-            self.dock_status_dot.setToolTip("模型加载/切换中")
-            self.status_title.setText(f"切换中 · {mode_label}" if self._switching else "引擎启动中…")
+            self.dock_status_dot.setToolTip("正在切换听译语言")
+            self.status_title.setText(f"切换中 · {mode_label}" if self._switching else "正在准备引擎…")
             self.retry_button.hide()
             self._was_switching = True
         elif self._paused:
             self.status_dot.setStyleSheet(status_dot_style(WARN))
             self.dock_status_dot.setStyleSheet(status_dot_style(WARN))
-            self.dock_status_dot.setToolTip("监听已暂停")
+            self.dock_status_dot.setToolTip("已暂停识别")
             self.status_title.setText(f"已暂停 · {mode_label}")
             self.retry_button.hide()
         else:
             self.status_dot.setStyleSheet(status_dot_style(OK))
             self.dock_status_dot.setStyleSheet(status_dot_style(OK))
-            self.dock_status_dot.setToolTip(f"就绪 · {mode_label}")
-            self.status_title.setText(f"就绪 · {mode_label}")
+            self.dock_status_dot.setToolTip(f"已就绪 · {mode_label}")
+            self.status_title.setText(f"已就绪 · {mode_label}")
             self.retry_button.hide()
             self._last_error_sig = ""
             if (
@@ -1429,7 +1435,7 @@ class SubtitleOverlay(QWidget):
                 and not self._was_switching
                 and self.isVisible()
             ):
-                self.toast.show_text(f"已秒切至 {mode_label}", self, 1500)
+                self.toast.show_text(f"已切换至 {mode_label}", self, 1500)
             if mode_key:
                 self._last_ready_mode = mode_key
             self._was_switching = False
@@ -1438,10 +1444,10 @@ class SubtitleOverlay(QWidget):
         last = lat.get("last")
         if isinstance(last, dict):
             self.latency_label.setText(
-                f"ASR {int(round(last.get('asr_ms', 0)))}ms · MT {int(round(last.get('mt_ms', 0)))}ms"
+                f"听写 {int(round(last.get('asr_ms', 0)))}ms · 翻译 {int(round(last.get('mt_ms', 0)))}ms"
             )
         elif lat.get("samples"):
-            self.latency_label.setText(f"P50 {int(round(lat.get('p50_e2e_ms', 0)))}ms")
+            self.latency_label.setText(f"均值 {int(round(lat.get('p50_e2e_ms', 0)))}ms")
         else:
             self.latency_label.setText("")
 
@@ -1469,7 +1475,7 @@ class SubtitleOverlay(QWidget):
         self.state.data["min_height"] = 0  # 重置同时恢复全自动高度贴合
         self.state.save()
         self.force_locate()
-        self.toast.show_text("悬浮窗已重置到屏幕中央", self)
+        self.toast.show_text("字幕浮窗已移至屏幕中央", self)
 
     # ---------------------------------------------------- interaction locking
 
@@ -1631,7 +1637,7 @@ class SubtitleOverlay(QWidget):
         user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style)
 
         self.click_button.setChecked(enabled)
-        self.click_button.setText("退出穿透" if enabled else "鼠标穿透")
+        self.click_button.setText("解锁浮窗" if enabled else "锁定浮窗")
         lock_icon = make_symbol_icon("lock" if enabled else "unlock")
         self.click_button.setIcon(lock_icon)
         self.dock_lock_btn.setIcon(lock_icon)
@@ -1645,9 +1651,9 @@ class SubtitleOverlay(QWidget):
             self.update()
         if announce:
             self.toast.show_text(
-                "已开启鼠标穿透 — 按 Ctrl+Alt+T 取消（淡出后可用托盘「显示/置顶」找回）"
+                "浮窗已锁定并开启点击穿透 · 按 Ctrl+Alt+T 解锁"
                 if enabled
-                else "已关闭鼠标穿透",
+                else "浮窗已解锁",
                 self,
             )
         self.wake()
@@ -1797,7 +1803,7 @@ class SubtitleOverlay(QWidget):
             )
             if val != self.opacity_slider.value():
                 self.opacity_slider.setValue(val)
-            self.toast.show_text(f"底框 {val}%", self, 900)
+            self.toast.show_text(f"背景透度 {val}%", self, 900)
             self.wake()
             event.accept()
             return

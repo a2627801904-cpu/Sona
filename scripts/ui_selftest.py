@@ -144,13 +144,14 @@ def main() -> int:
     state = UiState("ui_selftest_state.json", defaults={"x": 200, "y": 200})
     overlay = SubtitleOverlay(
         state,
-        [("ja", "日语 Haas-ja"), ("en", "英语 Cohere2")],
+        [("ja", "日语对话"), ("en", "英语精听")],
         [("jp_vtuber_game", "日语 VTuber"), ("fps_en", "英语 FPS")],
         ["扬声器 (Realtek) [Loopback]"],
         controller,
     )
     overlay.show()
     app.processEvents()
+    check("overlay branded as 声映 Sona", overlay.windowTitle() == "声映 Sona", overlay.windowTitle())
 
     overlay.apply_status(status("ready", "ja"))
     check(
@@ -173,7 +174,7 @@ def main() -> int:
     check(
         "switching disables combo and blocks repeat clicks",
         not overlay.mode_combo.isEnabled()
-        and overlay.canvas._hint == "加载中..."
+        and overlay.canvas._hint == "准备中…"
         and len(controller.calls) == before,
         overlay.canvas._hint,
     )
@@ -191,7 +192,7 @@ def main() -> int:
     )
 
     overlay.apply_status(status("ready", "ja", paused=True))
-    check("pause state reflected", overlay.pause_button.text() == "恢复监听")
+    check("pause state reflected", overlay.pause_button.text() == "继续识别")
     overlay.toggle_pause()
     check("pause toggle reaches backend", ("paused", False) in controller.calls)
 
@@ -550,7 +551,7 @@ def main() -> int:
 
     # ------------------------------------------------------------------ tray
     tray = TrayIcon(
-        overlay, controller, [("ja", "日语 Haas-ja"), ("en", "英语 Cohere2")],
+        overlay, controller, [("ja", "日语对话"), ("en", "英语精听")],
         lambda: None, lambda: None, lambda: None,
     )
     tray.apply_status(status("switching", "ja"))
@@ -558,7 +559,14 @@ def main() -> int:
     tray.apply_status(status("ready", "ja"))
     checked = [k for k, a in tray.mode_actions.items() if a.isChecked()]
     check("tray menu syncs state", actions_ok and checked == ["ja"], f"checked={checked}")
-    check("tray icon is drawable", not make_icon().isNull())
+    tray_icon = make_icon()
+    check(
+        "tray branded as 声映 Sona with multi-size icon",
+        tray.toolTip().startswith("声映 Sona")
+        and not tray_icon.isNull()
+        and len(tray_icon.availableSizes()) >= 5,
+        f"tip={tray.toolTip()} sizes={len(tray_icon.availableSizes())}",
+    )
 
     # -------------------------------------------------------------------- qr
     addresses = list_ipv4()

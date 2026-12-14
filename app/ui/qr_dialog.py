@@ -109,7 +109,7 @@ def make_qr_pixmap(url: str, size: int = 260) -> QPixmap:
 class QrDialog(QDialog):
     def __init__(self, port: int, auth_token: str = "", parent: Any = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("手机配对")
+        self.setWindowTitle("连接副屏")
         self.setStyleSheet(dialog_qss())
         self.setMinimumWidth(430)
         self.port = port
@@ -120,7 +120,7 @@ class QrDialog(QDialog):
         layout.setContentsMargins(22, 20, 22, 20)
         layout.setSpacing(12)
 
-        headline = QLabel("扫码连接副屏", self)
+        headline = QLabel("扫码在手机或平板同步观看", self)
         headline.setProperty("class", "sheetTitle")
         headline.setAlignment(Qt.AlignCenter)
         layout.addWidget(headline)
@@ -131,7 +131,7 @@ class QrDialog(QDialog):
         if not self.addresses:
             self.ip_combo.addItem("127.0.0.1（本机）", "127.0.0.1")
         self.ip_combo.currentIndexChanged.connect(self._refresh)
-        layout.addWidget(QLabel("选择手机或平板可访问的局域网地址", self))
+        layout.addWidget(QLabel("选择与副屏同一网络的本机地址", self))
         layout.addWidget(self.ip_combo)
 
         qr_card = QFrame(self)
@@ -151,11 +151,11 @@ class QrDialog(QDialog):
         layout.addWidget(self.url_label)
 
         buttons = QHBoxLayout()
-        self.copy_url_btn = QPushButton("复制网页地址", self)
+        self.copy_url_btn = QPushButton("复制副屏链接", self)
         self.copy_url_btn.clicked.connect(self._copy_url)
-        self.copy_api_btn = QPushButton("复制接口 Base URL", self)
+        self.copy_api_btn = QPushButton("复制服务地址", self)
         self.copy_api_btn.clicked.connect(self._copy_api)
-        close = QPushButton("关闭", self)
+        close = QPushButton("完成", self)
         close.setObjectName("primary")
         close.clicked.connect(self.accept)
         buttons.addWidget(self.copy_url_btn)
@@ -200,7 +200,7 @@ class QrDialog(QDialog):
         self.url_label.setText(url)
 
     def _copy_url(self) -> None:
-        self._copy_with_feedback(self.copy_url_btn, self.web_url, "复制网页地址")
+        self._copy_with_feedback(self.copy_url_btn, self.web_url, "复制副屏链接")
 
     def _copy_api(self) -> None:
-        self._copy_with_feedback(self.copy_api_btn, self.api_base, "复制接口 Base URL")
+        self._copy_with_feedback(self.copy_api_btn, self.api_base, "复制服务地址")

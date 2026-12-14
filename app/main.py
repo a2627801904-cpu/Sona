@@ -269,7 +269,7 @@ def run_desktop(ctx: AppContext, args: argparse.Namespace) -> int:
     from app.ui.tray import TrayIcon
 
     app = QApplication(sys.argv[:1])
-    app.setApplicationName("LiveSub-Hub")
+    app.setApplicationName("声映 Sona")
     app.setQuitOnLastWindowClosed(False)
 
     icon = app_icon()
@@ -382,8 +382,8 @@ def run_desktop(ctx: AppContext, args: argparse.Namespace) -> int:
         tray.show()
         if overlay.hotkey_failures:
             tray.notify(
-                "部分全局快捷键不可用",
-                "已被其他软件占用：" + "、".join(overlay.hotkey_failures),
+                "部分全局快捷键暂不可用",
+                "已被其他应用占用：" + "、".join(overlay.hotkey_failures),
             )
 
     announce(ctx)
@@ -400,9 +400,9 @@ def announce(ctx: AppContext) -> None:
     # needs it), but logs only ever see a redacted token.
     log_url = ctx.base_url + ("/?token=***" if ctx.auth_token else "")
     log.info("gateway at %s", log_url)
-    print(f"LiveSub-Hub 网关: {url}", flush=True)
+    print(f"声映 Sona 服务地址: {url}", flush=True)
     if ctx.lan_ip.startswith("127."):
-        print("提示：未探测到局域网 IPv4，手机端请手动指定 LIVESUB_LAN_IP", flush=True)
+        print("提示：未探测到局域网地址，连接副屏时请检查局域网或设置 LIVESUB_LAN_IP", flush=True)
     try:
         qr = qrcode.QRCode(border=1)
         qr.add_data(url)

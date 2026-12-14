@@ -77,7 +77,7 @@ class PresetEditorDialog(QDialog):
         self.presets = presets
         self._loading = False
         self._undo_stack: list[list[tuple[int, str, str, str]]] = []
-        self.setWindowTitle("编辑术语预设")
+        self.setWindowTitle("管理场景词库")
         self.setStyleSheet(dialog_qss())
         self.setMinimumSize(660, 580)
 
@@ -96,17 +96,17 @@ class PresetEditorDialog(QDialog):
         self.preset_combo.currentIndexChanged.connect(self._load_current)
         top.addWidget(self.preset_combo, 1)
 
-        self.count_badge = QLabel("0 条术语", self)
+        self.count_badge = QLabel("0 条词条", self)
         self.count_badge.setObjectName("badge")
         top.addWidget(self.count_badge)
 
-        new_btn = QPushButton("+ 新建", self)
+        new_btn = QPushButton("+ 新建场景", self)
         new_btn.clicked.connect(self._new_preset)
         top.addWidget(new_btn)
 
-        self.delete_preset_btn = QPushButton("删除预设", self)
+        self.delete_preset_btn = QPushButton("删除场景", self)
         self.delete_preset_btn.setObjectName("danger")
-        self.delete_preset_btn.setToolTip("删除当前选中的整个预设文件")
+        self.delete_preset_btn.setToolTip("删除当前选中的场景词库")
         self.delete_preset_btn.clicked.connect(self._delete_preset)
         top.addWidget(self.delete_preset_btn)
         root.addLayout(top)
@@ -116,28 +116,28 @@ class PresetEditorDialog(QDialog):
         tools.setSpacing(8)
         self.search_input = QLineEdit(self)
         self.search_input.setObjectName("searchField")
-        self.search_input.setPlaceholderText("搜索原文 / 译文 / ASR 别名…")
+        self.search_input.setPlaceholderText("搜索标准词条、期望译法或误识词…")
         self.search_input.setClearButtonEnabled(True)
         self.search_input.textChanged.connect(self._apply_filter)
         tools.addWidget(self.search_input, 1)
 
-        add_btn = QPushButton("+ 添加一行", self)
+        add_btn = QPushButton("+ 添加词条", self)
         add_btn.clicked.connect(self._add_row)
         tools.addWidget(add_btn)
 
-        del_btn = QPushButton("删除选中行", self)
-        del_btn.setToolTip("选中一行或多行后点击删除（Delete 键同效）")
+        del_btn = QPushButton("移除选中", self)
+        del_btn.setToolTip("选中一行或多行后移除，支持 Delete 键与 Ctrl+Z 撤销")
         del_btn.clicked.connect(self._delete_selected)
         tools.addWidget(del_btn)
         root.addLayout(tools)
 
-        sec1 = QLabel("翻译术语与听写纠错（Hy-MT3 对照 + Cohere 别名归一化）", self)
+        sec1 = QLabel("词条对照与纠错", self)
         sec1.setProperty("class", "sectionTitle")
         root.addWidget(sec1)
 
         self.table = QTableWidget(0, 3, self)
         self.table.setHorizontalHeaderLabels(
-            ["原文术语", "中文译文", "ASR 纠错别名（逗号分隔）"]
+            ["标准词条", "期望译法", "常见误识词（逗号分隔）"]
         )
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.Interactive)
@@ -155,7 +155,7 @@ class PresetEditorDialog(QDialog):
         root.addWidget(self.table, 3)
 
         kw_head = QHBoxLayout()
-        sec2 = QLabel("日语读音词表（Haas-ja，每行 写法=读音）", self)
+        sec2 = QLabel("日语读音标注（每行「写法=读音」）", self)
         sec2.setProperty("class", "sectionTitle")
         kw_head.addWidget(sec2)
         kw_head.addStretch(1)
@@ -165,11 +165,11 @@ class PresetEditorDialog(QDialog):
         root.addLayout(kw_head)
 
         self.keywords = QPlainTextEdit(self)
-        self.keywords.setPlaceholderText("実況=じっきょう（多读音逗号分隔，如 音骸=おんがい,エコー）")
+        self.keywords.setPlaceholderText("例如：実況=じっきょう（多个读音用逗号分隔，如 音骸=おんがい,エコー）")
         self.keywords.textChanged.connect(self._on_content_edited)
         root.addWidget(self.keywords, 1)
 
-        self.lint_label = QLabel("✓ 词表校验通过", self)
+        self.lint_label = QLabel("✓ 词库校验通过", self)
         self.lint_label.setObjectName("lintBar")
         self.lint_label.setProperty("ok", "true")
         self.lint_label.setWordWrap(True)
@@ -262,11 +262,11 @@ class PresetEditorDialog(QDialog):
 
     def _refresh_lint(self) -> None:
         glossary, keywords = self._collect()
-        self.count_badge.setText(f"{len(glossary)} 条术语")
+        self.count_badge.setText(f"{len(glossary)} 条词条")
         self.kw_badge.setText(f"{len(keywords)} 条读音")
         issues = lint_preset(glossary, keywords)
         if not issues:
-            self.lint_label.setText("✓ 词表校验通过")
+            self.lint_label.setText("✓ 词库校验通过")
             self.lint_label.setProperty("ok", "true")
             self.lint_label.setToolTip("")
         else:
@@ -294,7 +294,7 @@ class PresetEditorDialog(QDialog):
         self._undo_stack.append(snapshot)
         for row in rows:
             self.table.removeRow(row)
-        self.undo_label.setText(f"已移除 {len(snapshot)} 条术语（未保存前可随时撤销）")
+        self.undo_label.setText(f"已移除 {len(snapshot)} 条词条（保存前可随时撤销）")
         self.undo_bar.show()
         self._refresh_lint()
 
@@ -343,10 +343,10 @@ class PresetEditorDialog(QDialog):
         if not name:
             return
         if self.presets.count() <= 1:
-            QMessageBox.warning(self, "无法删除", "至少保留一个预设")
+            QMessageBox.warning(self, "无法删除", "至少需要保留一个场景词库")
             return
         ans = QMessageBox.question(
-            self, "删除预设", f"确定删除预设「{name}」？此操作不可恢复。",
+            self, "删除场景词库", f"确定删除场景「{name}」？删除后无法恢复。",
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
         )
         if ans != QMessageBox.Yes:
@@ -364,13 +364,13 @@ class PresetEditorDialog(QDialog):
 
     def _new_preset(self) -> None:
         name, ok = QInputDialog.getText(
-            self, "新建预设", "预设名（字母/数字/下划线/短横线）:"
+            self, "新建场景词库", "场景名称（支持字母、数字、下划线与短横线）:"
         )
         if not ok or not name.strip():
             return
         name = name.strip()
         if not PresetManager.SAFE_NAME.match(name):
-            QMessageBox.warning(self, "名称不合法", "仅允许字母/数字/下划线/短横线")
+            QMessageBox.warning(self, "名称格式不符", "仅支持字母、数字、下划线与短横线")
             return
         try:
             self.presets.save(name, [], [], label=name)
@@ -435,7 +435,7 @@ class QuickTermDialog(QDialog):
         super().__init__(parent)
         self.presets = presets
         self.preset_name = preset_name
-        self.setWindowTitle("快速添加术语")
+        self.setWindowTitle("添加词条")
         self.setStyleSheet(dialog_qss())
         self.setMinimumWidth(460)
 
@@ -447,7 +447,7 @@ class QuickTermDialog(QDialog):
         if presets.exists(preset_name):
             label_text = presets.get(preset_name).get("label") or preset_name
         head = QHBoxLayout()
-        head.addWidget(QLabel("目标预设", self))
+        head.addWidget(QLabel("当前场景", self))
         badge = QLabel(str(label_text), self)
         badge.setObjectName("badge")
         head.addWidget(badge)
@@ -469,7 +469,7 @@ class QuickTermDialog(QDialog):
 
             tokens = extract_term_tokens(latest_source)
             if tokens:
-                hint = QLabel("点选词块直填原文 · Shift+点击填入错听别名", self)
+                hint = QLabel("轻点词块直填词条 · Shift+点击记为常见误识词", self)
                 hint.setProperty("class", "chipHint")
                 root.addWidget(hint)
                 row_box: QHBoxLayout | None = None
@@ -480,7 +480,7 @@ class QuickTermDialog(QDialog):
                         root.addLayout(row_box)
                     btn = QPushButton(tok, self)
                     btn.setProperty("class", "tokenChip")
-                    btn.setToolTip("点击填入规范原文；Shift+点击填入 ASR 错听别名")
+                    btn.setToolTip("轻点填入标准词条；Shift+点击加入常见误识词")
                     btn.clicked.connect(lambda _checked=False, w=tok: self._pick_token(w))
                     assert row_box is not None
                     row_box.addWidget(btn)
@@ -488,20 +488,20 @@ class QuickTermDialog(QDialog):
                 if row_box is not None:
                     row_box.addStretch(1)
 
-        root.addWidget(QLabel("规范原文（source，必填）", self))
+        root.addWidget(QLabel("标准词条", self))
         self.source_input = QLineEdit(self)
         self.source_input.setPlaceholderText("例如：Cartethyia 或 吟霖")
         self.source_input.textChanged.connect(self._refresh_lint)
         root.addWidget(self.source_input)
 
-        root.addWidget(QLabel("中文译文（target，必填）", self))
+        root.addWidget(QLabel("期望译法", self))
         self.target_input = QLineEdit(self)
         self.target_input.setPlaceholderText("例如：卡提希娅 或 吟霖")
         self.target_input.textChanged.connect(self._refresh_lint)
         root.addWidget(self.target_input)
 
-        # Progressive disclosure for advanced ASR alias / Haas reading fields
-        self.advanced_toggle = QPushButton("▸ 高级：ASR 错听别名与日语读音", self)
+        # Progressive disclosure for advanced alias / reading fields
+        self.advanced_toggle = QPushButton("▸ 高级：常见误识词与日语读音", self)
         self.advanced_toggle.setObjectName("disclosureBtn")
         self.advanced_toggle.clicked.connect(self._toggle_advanced)
         root.addWidget(self.advanced_toggle)
@@ -510,13 +510,13 @@ class QuickTermDialog(QDialog):
         adv_lay = QVBoxLayout(self.advanced_box)
         adv_lay.setContentsMargins(0, 2, 0, 2)
         adv_lay.setSpacing(8)
-        adv_lay.addWidget(QLabel("ASR 错听别名（可选，逗号分隔，供 Cohere 纠错）", self.advanced_box))
+        adv_lay.addWidget(QLabel("常见误识词（选填，逗号分隔）", self.advanced_box))
         self.alias_input = QLineEdit(self.advanced_box)
         self.alias_input.setPlaceholderText("例如：Cartesia, Kartethyia")
         self.alias_input.textChanged.connect(self._refresh_lint)
         adv_lay.addWidget(self.alias_input)
 
-        adv_lay.addWidget(QLabel("Haas 日语读音（可选，格式 写法=读音）", self.advanced_box))
+        adv_lay.addWidget(QLabel("日语读音标注（选填，格式：写法=读音）", self.advanced_box))
         self.keyword_input = QLineEdit(self.advanced_box)
         self.keyword_input.setPlaceholderText("例如：吟霖=いんりん")
         self.keyword_input.textChanged.connect(self._refresh_lint)
@@ -524,7 +524,7 @@ class QuickTermDialog(QDialog):
         root.addWidget(self.advanced_box)
         self._set_advanced_visible(False)
 
-        self.lint_label = QLabel("输入原文与译文后按回车或点击保存即可热生效", self)
+        self.lint_label = QLabel("输入词条与译法后保存，下一句立即生效", self)
         self.lint_label.setObjectName("lintBar")
         self.lint_label.setProperty("ok", "true")
         self.lint_label.setWordWrap(True)
@@ -545,9 +545,9 @@ class QuickTermDialog(QDialog):
     def _set_advanced_visible(self, visible: bool) -> None:
         self.advanced_box.setVisible(visible)
         self.advanced_toggle.setText(
-            "▾ 隐藏高级选项（ASR 别名 / 日语读音）"
+            "▾ 收起高级选项"
             if visible
-            else "▸ 高级：ASR 错听别名与日语读音"
+            else "▸ 高级：常见误识词与日语读音"
         )
         self.adjustSize()
 
@@ -575,7 +575,7 @@ class QuickTermDialog(QDialog):
         src = self.source_input.text().strip()
         dst = self.target_input.text().strip()
         if not src or not dst:
-            self.lint_label.setText("输入原文与译文后即可保存热生效")
+            self.lint_label.setText("输入词条与译法后保存，下一句立即生效")
             self.lint_label.setProperty("ok", "true")
         else:
             aliases = [
@@ -601,10 +601,10 @@ class QuickTermDialog(QDialog):
         src = self.source_input.text().strip()
         dst = self.target_input.text().strip()
         if not src or not dst:
-            QMessageBox.warning(self, "信息不完整", "请填写规范原文和中文译文")
+            QMessageBox.warning(self, "请补全信息", "请填写标准词条与期望译法")
             return
         if not self.presets.exists(self.preset_name):
-            QMessageBox.warning(self, "预设不存在", f"未知预设：{self.preset_name}")
+            QMessageBox.warning(self, "场景不存在", f"未找到词库场景：{self.preset_name}")
             return
         cur = self.presets.get(self.preset_name)
         glossary, keywords = merge_quick_term(
