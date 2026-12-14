@@ -45,10 +45,12 @@
 
 ```text
 .
-├── install.bat              # Windows 一键安装与环境体检入口（推荐双击）
-├── install.ps1              # PowerShell 安装脚本（支持 -CheckOnly / -SkipDownload）
+├── install.exe              # 现代化图形安装向导（由 scripts/build_installer.py 生成，~100 KB）
+├── install.bat              # 命令行一键安装入口（底层调用 install.ps1）
+├── install.ps1              # PowerShell 安装向导（支持 -CheckOnly / -SkipDownload）
 ├── start.bat                # 启动桌面字幕浮窗（无黑框窗口）
 ├── start_headless.bat       # 纯后台模式（仅引擎 + Web 副屏服务）
+├── installer/               # 图形安装向导原生 WPF 源码（SonaInstaller.cs）
 ├── config.example.yaml      # 配置模板（安装时自动生成本地 config.yaml）
 ├── presets/                 # 场景词库（YAML，可随界面热编辑）
 ├── models/                  # 本地模型权重目录（不进 Git）
@@ -68,17 +70,20 @@
 
 ## 快速开始（一键安装）
 
-### 1. 克隆仓库并运行安装向导
+### 1. 克隆仓库并运行图形安装向导
 
 ```powershell
 git clone <你的仓库地址> sona
 cd sona
+# 1 秒构建原生图形安装向导 install.exe（仅使用 Windows 内置 .NET，无需额外 SDK）
+python scripts/build_installer.py
 ```
 
-双击运行 **`install.bat`**（或在终端运行 `.\install.ps1`），脚本会自动完成：
-1. 检测 `uv` 或 Python 3.10+，创建独立虚拟环境 `.venv` 并安装全部依赖；
-2. 从 `config.example.yaml` 初始化本地 `config.yaml`（不会覆盖已有配置）；
-3. 自动检测并尝试拉取所需模型与引擎；若因网络原因无法自动下载，会打印清晰的一键下载链接与精确放置路径。
+双击运行 **`install.exe`**（或从 Releases 下载，亦可直接双击命令行版 **`install.bat`**），图形向导将分 4 步引导完成：
+1. 欢迎页即时概览运行环境与核心组件状态；
+2. 确认安装目录、查看 6 项引擎与模型体检结果并勾选安装选项；
+3. 实时进度条自动配置 `.venv`、安装依赖、初始化 `config.yaml`（不覆盖已有配置）并尝试补齐模型；
+4. 完成后一键创建桌面快捷方式并直接启动「声映 Sona」（若有大型权重因网络受限待手动放入，向导会列出对应路径并支持随时「重新检测」）。
 
 > 常用参数：
 > - `.\install.ps1 -CheckOnly`：仅体检环境与模型是否就绪，不修改任何文件。

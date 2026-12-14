@@ -14,7 +14,7 @@
 本地离线实时双语字幕：WASAPI 非阻塞回调内录 (`capture.py`) → Silero VAD 切句 (`vad.py`) → `speech.cpp` ASR (`:8081`, Vulkan) → ASR 后 `aliases` 归一化 (`glossary.py` / `mt_service.py`) → `Hy-MT3-1.8B` 翻译 (`llama-server :8082`, CUDA, ctx≥4096) → FastAPI + WebSocket (`:8000`) → 桌面 PySide6 浮窗 (`overlay.py`) / Web PWA (`app/server/static/`)。
 
 关键路径：
-- 安装与启动：`install.bat`、`install.ps1`、`start.bat`、`start_headless.bat`
+- 安装与启动：`installer/SonaInstaller.cs` + `scripts/build_installer.py`（产出 ~100 KB 原生 WPF 图形安装向导 `install.exe`）、`install.bat`、`install.ps1`、`start.bat`、`start_headless.bat`
 - 路径与配置：`app/core/paths.py`（全部相对 `PROJECT_ROOT`）、`app/core/config.py`、`config.example.yaml`
 - 核心流水线：`app/core/pipeline.py`、`app/core/process_manager.py`、`app/core/glossary.py`、`app/core/metrics.py`
 - 引擎客户端：`app/services/asr_service.py`、`app/services/mt_service.py`

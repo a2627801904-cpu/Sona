@@ -1,0 +1,1604 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
+using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
+
+namespace SonaInstaller
+{
+    public static class Theme
+    {
+        public static SolidColorBrush Brush(byte r, byte g, byte b, byte a)
+        {
+            var br = new SolidColorBrush(Color.FromArgb(a, r, g, b));
+            br.Freeze();
+            return br;
+        }
+
+        public static SolidColorBrush Brush(byte r, byte g, byte b)
+        {
+            return Brush(r, g, b, 255);
+        }
+
+        public static readonly SolidColorBrush BgWindow = Brush(20, 20, 22);
+        public static readonly SolidColorBrush BgCard = Brush(28, 28, 30);
+        public static readonly SolidColorBrush BgCardAlt = Brush(36, 36, 40);
+        public static readonly SolidColorBrush BgInput = Brush(14, 14, 16);
+        public static readonly SolidColorBrush BorderSubtle = Brush(255, 255, 255, 26);
+        public static readonly SolidColorBrush BorderRim = Brush(255, 255, 255, 42);
+        public static readonly SolidColorBrush FgPrimary = Brush(245, 245, 247);
+        public static readonly SolidColorBrush FgSecondary = Brush(235, 235, 245, 178);
+        public static readonly SolidColorBrush FgMuted = Brush(235, 235, 245, 112);
+        public static readonly SolidColorBrush Accent = Brush(10, 132, 255);
+        public static readonly SolidColorBrush AccentHover = Brush(40, 148, 255);
+        public static readonly SolidColorBrush AccentSoft = Brush(10, 132, 255, 38);
+        public static readonly SolidColorBrush Ok = Brush(48, 209, 88);
+        public static readonly SolidColorBrush OkSoft = Brush(48, 209, 88, 36);
+        public static readonly SolidColorBrush Warn = Brush(255, 159, 10);
+        public static readonly SolidColorBrush WarnSoft = Brush(255, 159, 10, 36);
+        public static readonly SolidColorBrush Err = Brush(255, 69, 58);
+        public static readonly SolidColorBrush ErrSoft = Brush(255, 69, 58, 38);
+        public static readonly FontFamily UiFont = new FontFamily("Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI");
+        public static readonly FontFamily MonoFont = new FontFamily("Cascadia Mono, Consolas, Courier New");
+    }
+
+    public class AssetStatus
+    {
+        public string Name;
+        public string Detail;
+        public bool Ready;
+        public string RelativePath;
+        public string DownloadUrl;
+    }
+
+    public class InstallerWindow : Window
+    {
+        private readonly string _installDir;
+        private readonly bool _selfTestMode;
+
+        private Grid _pageHost;
+        private List<UIElement> _pages = new List<UIElement>();
+        private List<Border> _stepPills = new List<Border>();
+        private int _currentPage = 0;
+
+        // Page 1 (Welcome)
+        private TextBlock _welcomeEnvBadge;
+
+        // Page 2 (Options & Pre-flight)
+        private TextBox _dirBox;
+        private StackPanel _checkListPanel;
+        private TextBlock _preflightSummary;
+        private CheckBox _chkVenv;
+        private CheckBox _chkDownload;
+        private CheckBox _chkShortcut;
+
+        // Page 3 (Progress)
+        private TextBlock _progHeadline;
+        private TextBlock _progSubline;
+        private Border _progFill;
+        private Border _progTrack;
+        private List<Ellipse> _stepDots = new List<Ellipse>();
+        private List<TextBlock> _stepLabels = new List<TextBlock>();
+        private List<TextBlock> _stepStates = new List<TextBlock>();
+        private TextBox _logBox;
+        private Border _logContainer;
+        private Button _logToggleBtn;
+        private Button _cancelInstallBtn;
+
+        // Page 4 (Finish)
+        private Border _doneBadgeBorder;
+        private TextBlock _doneBadgeText;
+        private TextBlock _doneTitle;
+        private TextBlock _doneSubtitle;
+        private StackPanel _doneDetailPanel;
+        private CheckBox _chkLaunchNow;
+        private Button _donePrimaryBtn;
+        private Button _doneSecondaryBtn;
+        private Button _doneRetryBtn;
+
+        private Process _runningProc;
+        private bool _isInstalling;
+        private int _lastExitCode = -1;
+
+        public InstallerWindow(string startDir, bool selfTest)
+        {
+            _installDir = startDir;
+            _selfTestMode = selfTest;
+
+            Title = "声映 Sona 安装向导";
+            Width = 740;
+            Height = 540;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
+            ResizeMode = ResizeMode.NoResize;
+            FontFamily = Theme.UiFont;
+            Foreground = Theme.FgPrimary;
+            TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
+            TextOptions.SetTextRenderingMode(this, TextRenderingMode.ClearType);
+
+            TryLoadWindowIcon();
+            Content = BuildRootChrome();
+
+            RefreshPreflight();
+            ShowPage(0);
+
+            if (_selfTestMode)
+            {
+                Loaded += OnSelfTestLoaded;
+            }
+        }
+
+        private void TryLoadWindowIcon()
+        {
+            try
+            {
+                string ico = System.IO.Path.Combine(_installDir, "assets", "app_icon.ico");
+                if (File.Exists(ico))
+                {
+                    Icon = BitmapFrame.Create(new Uri(ico, UriKind.Absolute));
+                }
+            }
+            catch { }
+        }
+
+        private UIElement BuildRootChrome()
+        {
+            var outer = new Grid { Margin = new Thickness(14) };
+
+            var frame = new Border
+            {
+                Background = Theme.BgWindow,
+                BorderBrush = Theme.BorderRim,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(18),
+                Effect = new DropShadowEffect
+                {
+                    BlurRadius = 26,
+                    ShadowDepth = 8,
+                    Opacity = 0.55,
+                    Color = Colors.Black
+                }
+            };
+
+            var rootGrid = new Grid();
+            rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(48) });
+            rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            // Top custom titlebar (draggable)
+            var titleBar = new Grid { Background = Brushes.Transparent };
+            titleBar.MouseLeftButtonDown += delegate (object s, MouseButtonEventArgs e)
+            {
+                if (e.ChangedButton == MouseButton.Left)
+                {
+                    try { DragMove(); } catch { }
+                }
+            };
+
+            var titleLeft = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(20, 0, 0, 0)
+            };
+            titleLeft.Children.Add(BuildMiniLogo(20));
+            titleLeft.Children.Add(new TextBlock
+            {
+                Text = "声映",
+                FontSize = 13.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Theme.FgPrimary,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 0, 5, 0)
+            });
+            titleLeft.Children.Add(new TextBlock
+            {
+                Text = "Sona 安装向导",
+                FontSize = 12.5,
+                Foreground = Theme.FgMuted,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            titleBar.Children.Add(titleLeft);
+
+            // Step indicator pills in top-center
+            var stepRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            for (int i = 0; i < 4; i++)
+            {
+                var pill = new Border
+                {
+                    Width = i == 0 ? 22 : 7,
+                    Height = 7,
+                    CornerRadius = new CornerRadius(3.5),
+                    Background = i == 0 ? Theme.Accent : Theme.Brush(255, 255, 255, 45),
+                    Margin = new Thickness(3, 0, 3, 0)
+                };
+                _stepPills.Add(pill);
+                stepRow.Children.Add(pill);
+            }
+            titleBar.Children.Add(stepRow);
+
+            // Window controls top-right
+            var winControls = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 12, 0)
+            };
+            var minBtn = MakeChromeIconButton("—", "最小化");
+            minBtn.Click += delegate { WindowState = WindowState.Minimized; };
+            var closeBtn = MakeChromeIconButton("×", "关闭");
+            closeBtn.Click += delegate { HandleCloseRequest(); };
+            winControls.Children.Add(minBtn);
+            winControls.Children.Add(closeBtn);
+            titleBar.Children.Add(winControls);
+
+            var titleBorder = new Border
+            {
+                BorderBrush = Theme.BorderSubtle,
+                BorderThickness = new Thickness(0, 0, 0, 1),
+                Child = titleBar
+            };
+            Grid.SetRow(titleBorder, 0);
+            rootGrid.Children.Add(titleBorder);
+
+            // Pages container
+            _pageHost = new Grid { Margin = new Thickness(28, 22, 28, 24) };
+            _pages.Add(BuildWelcomePage());
+            _pages.Add(BuildOptionsPage());
+            _pages.Add(BuildProgressPage());
+            _pages.Add(BuildFinishPage());
+            foreach (var p in _pages)
+            {
+                p.Visibility = Visibility.Collapsed;
+                _pageHost.Children.Add(p);
+            }
+            Grid.SetRow(_pageHost, 1);
+            rootGrid.Children.Add(_pageHost);
+
+            frame.Child = rootGrid;
+            outer.Children.Add(frame);
+            return outer;
+        }
+
+        private UIElement BuildMiniLogo(double size)
+        {
+            var box = new Viewbox { Width = size, Height = size };
+            var canvas = new Canvas { Width = 24, Height = 24 };
+
+            var bg = new Rectangle
+            {
+                Width = 24, Height = 24, RadiusX = 6, RadiusY = 6,
+                Fill = new LinearGradientBrush(Color.FromRgb(29, 32, 42), Color.FromRgb(10, 11, 15), 90),
+                Stroke = Theme.BorderRim,
+                StrokeThickness = 0.7
+            };
+            canvas.Children.Add(bg);
+
+            AddRoundedRect(canvas, 6.2, 5.2, 2.4, 5.6, 1.2, Color.FromRgb(10, 132, 255));
+            AddRoundedRect(canvas, 10.8, 3.2, 2.4, 9.6, 1.2, Color.FromRgb(90, 200, 250));
+            AddRoundedRect(canvas, 15.4, 5.2, 2.4, 5.6, 1.2, Color.FromRgb(10, 132, 255));
+            AddRoundedRect(canvas, 6.8, 15.0, 10.4, 1.9, 0.95, Color.FromArgb(190, 235, 235, 245));
+            AddRoundedRect(canvas, 4.4, 18.4, 15.2, 2.4, 1.2, Color.FromRgb(245, 245, 247));
+
+            box.Child = canvas;
+            return box;
+        }
+
+        private static void AddRoundedRect(Canvas c, double x, double y, double w, double h, double r, Color color)
+        {
+            var rect = new Rectangle
+            {
+                Width = w, Height = h, RadiusX = r, RadiusY = r,
+                Fill = new SolidColorBrush(color)
+            };
+            Canvas.SetLeft(rect, x);
+            Canvas.SetTop(rect, y);
+            c.Children.Add(rect);
+        }
+
+        // ============================================================ Page 1: Welcome
+        private UIElement BuildWelcomePage()
+        {
+            var grid = new Grid();
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var center = new StackPanel
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Width = 620
+            };
+
+            var heroIcon = new Border
+            {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 0, 0, 18),
+                Effect = new DropShadowEffect
+                {
+                    BlurRadius = 24,
+                    ShadowDepth = 6,
+                    Opacity = 0.55,
+                    Color = Color.FromRgb(10, 132, 255)
+                },
+                Child = BuildMiniLogo(78)
+            };
+            center.Children.Add(heroIcon);
+
+            center.Children.Add(new TextBlock
+            {
+                Text = "欢迎使用 声映 Sona",
+                FontSize = 27,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Theme.FgPrimary,
+                HorizontalAlignment = HorizontalAlignment.Center
+            });
+
+            center.Children.Add(new TextBlock
+            {
+                Text = "声起字映 · 100% 本地离线的实时双语字幕工具",
+                FontSize = 14,
+                Foreground = Theme.FgSecondary,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 8, 0, 22)
+            });
+
+            // 3 feature highlight cards
+            var cards = new Grid { Margin = new Thickness(0, 0, 0, 18) };
+            cards.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            cards.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+            cards.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            cards.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+            cards.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var c1 = MakeFeatureCard("~300 ms 边说边译", "本地显卡直推，说话瞬间出草稿，无需云端 API。");
+            var c2 = MakeFeatureCard("日 / 英 / 混说三档", "日语对话、英语精听与多语混说一键切换。");
+            var c3 = MakeFeatureCard("桌面浮窗 + 手机副屏", "无边框透明叠加，手机扫码即可同步观看。");
+            Grid.SetColumn(c1, 0);
+            Grid.SetColumn(c2, 2);
+            Grid.SetColumn(c3, 4);
+            cards.Children.Add(c1);
+            cards.Children.Add(c2);
+            cards.Children.Add(c3);
+            center.Children.Add(cards);
+
+            var badgeBorder = new Border
+            {
+                Background = Theme.BgCard,
+                BorderBrush = Theme.BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(16, 6, 16, 6),
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            _welcomeEnvBadge = new TextBlock
+            {
+                Text = "正在检测运行环境…",
+                FontSize = 12,
+                Foreground = Theme.FgSecondary
+            };
+            badgeBorder.Child = _welcomeEnvBadge;
+            center.Children.Add(badgeBorder);
+
+            Grid.SetRow(center, 0);
+            grid.Children.Add(center);
+
+            // Bottom bar
+            var footer = new Grid { Margin = new Thickness(0, 12, 0, 0) };
+            footer.Children.Add(new TextBlock
+            {
+                Text = "开源免费 · 所有语音与翻译均在本机完成",
+                FontSize = 12,
+                Foreground = Theme.FgMuted,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            var nextBtn = MakePrimaryButton("开始安装 →");
+            nextBtn.HorizontalAlignment = HorizontalAlignment.Right;
+            nextBtn.Click += delegate
+            {
+                RefreshPreflight();
+                ShowPage(1);
+            };
+            footer.Children.Add(nextBtn);
+            Grid.SetRow(footer, 1);
+            grid.Children.Add(footer);
+
+            return grid;
+        }
+
+        private Border MakeFeatureCard(string title, string desc)
+        {
+            var stack = new StackPanel();
+            stack.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontSize = 13.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Theme.FgPrimary,
+                Margin = new Thickness(0, 0, 0, 5)
+            });
+            stack.Children.Add(new TextBlock
+            {
+                Text = desc,
+                FontSize = 12,
+                Foreground = Theme.FgMuted,
+                TextWrapping = TextWrapping.Wrap,
+                LineHeight = 18
+            });
+            return new Border
+            {
+                Background = Theme.BgCard,
+                BorderBrush = Theme.BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(14, 13, 14, 13),
+                Child = stack
+            };
+        }
+
+        // ============================================================ Page 2: Options
+        private UIElement BuildOptionsPage()
+        {
+            var grid = new Grid();
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var header = new StackPanel { Margin = new Thickness(0, 0, 0, 14) };
+            header.Children.Add(new TextBlock
+            {
+                Text = "安装位置与环境体检",
+                FontSize = 20,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Theme.FgPrimary
+            });
+            _preflightSummary = new TextBlock
+            {
+                Text = "确认目录与安装项后点击「立即安装」，已有配置与模型不会重复下载。",
+                FontSize = 12.5,
+                Foreground = Theme.FgSecondary,
+                Margin = new Thickness(0, 4, 0, 0)
+            };
+            header.Children.Add(_preflightSummary);
+            Grid.SetRow(header, 0);
+            grid.Children.Add(header);
+
+            var body = new StackPanel();
+
+            // Target directory card
+            var dirCard = new Border
+            {
+                Background = Theme.BgCard,
+                BorderBrush = Theme.BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(13),
+                Padding = new Thickness(14, 11, 14, 11),
+                Margin = new Thickness(0, 0, 0, 12)
+            };
+            var dirGrid = new Grid();
+            dirGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(76) });
+            dirGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            dirGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var dirLabel = new TextBlock
+            {
+                Text = "安装目录",
+                FontSize = 12.5,
+                Foreground = Theme.FgSecondary,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            _dirBox = new TextBox
+            {
+                Text = _installDir,
+                Background = Brushes.Transparent,
+                Foreground = Theme.FgPrimary,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(10, 6, 10, 6),
+                FontSize = 12.5,
+                FontFamily = Theme.MonoFont,
+                IsReadOnly = true,
+                VerticalContentAlignment = VerticalAlignment.Center
+            };
+            var dirInputWrap = new Border
+            {
+                Background = Theme.BgInput,
+                BorderBrush = Theme.BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(9),
+                Child = _dirBox
+            };
+            var browseBtn = MakeSecondaryButton("更改…");
+            browseBtn.Margin = new Thickness(8, 0, 0, 0);
+            browseBtn.Click += delegate
+            {
+                using (var dlg = new System.Windows.Forms.FolderBrowserDialog())
+                {
+                    dlg.Description = "选择 声映 Sona 项目目录";
+                    dlg.SelectedPath = _dirBox.Text;
+                    if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK)
+                    {
+                        _dirBox.Text = dlg.SelectedPath;
+                        RefreshPreflight();
+                    }
+                }
+            };
+            Grid.SetColumn(dirLabel, 0);
+            Grid.SetColumn(dirInputWrap, 1);
+            Grid.SetColumn(browseBtn, 2);
+            dirGrid.Children.Add(dirLabel);
+            dirGrid.Children.Add(dirInputWrap);
+            dirGrid.Children.Add(browseBtn);
+            dirCard.Child = dirGrid;
+            body.Children.Add(dirCard);
+
+            // Two-column layout: Left = Asset preflight card, Right = Install options card
+            var split = new Grid();
+            split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.25, GridUnitType.Star) });
+            split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+            split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) });
+
+            var leftCard = new Border
+            {
+                Background = Theme.BgCard,
+                BorderBrush = Theme.BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(13),
+                Padding = new Thickness(14, 12, 14, 12)
+            };
+            var leftStack = new StackPanel();
+            leftStack.Children.Add(new TextBlock
+            {
+                Text = "当前资产检测",
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Theme.FgMuted,
+                Margin = new Thickness(0, 0, 0, 8)
+            });
+            _checkListPanel = new StackPanel();
+            leftStack.Children.Add(_checkListPanel);
+            leftCard.Child = leftStack;
+            Grid.SetColumn(leftCard, 0);
+            split.Children.Add(leftCard);
+
+            var rightCard = new Border
+            {
+                Background = Theme.BgCard,
+                BorderBrush = Theme.BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(13),
+                Padding = new Thickness(14, 12, 14, 12)
+            };
+            var optStack = new StackPanel();
+            optStack.Children.Add(new TextBlock
+            {
+                Text = "安装选项",
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Theme.FgMuted,
+                Margin = new Thickness(0, 0, 0, 10)
+            });
+            _chkVenv = MakeOptionCheck("配置 Python 虚拟环境并安装依赖", true);
+            _chkDownload = MakeOptionCheck("自动补齐缺失的模型与引擎", true);
+            _chkShortcut = MakeOptionCheck("创建「声映 Sona」桌面快捷方式", true);
+            optStack.Children.Add(_chkVenv);
+            optStack.Children.Add(_chkDownload);
+            optStack.Children.Add(_chkShortcut);
+
+            optStack.Children.Add(new TextBlock
+            {
+                Text = "提示：已有 config.yaml 与本地模型会自动保留，不重复下载。",
+                FontSize = 11.5,
+                Foreground = Theme.FgMuted,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 14, 0, 0),
+                LineHeight = 17
+            });
+            rightCard.Child = optStack;
+            Grid.SetColumn(rightCard, 2);
+            split.Children.Add(rightCard);
+
+            body.Children.Add(split);
+            Grid.SetRow(body, 1);
+            grid.Children.Add(body);
+
+            // Footer
+            var footer = new Grid { Margin = new Thickness(0, 16, 0, 0) };
+            var backBtn = MakeSecondaryButton("← 上一步");
+            backBtn.HorizontalAlignment = HorizontalAlignment.Left;
+            backBtn.Click += delegate { ShowPage(0); };
+            var installBtn = MakePrimaryButton("立即安装");
+            installBtn.HorizontalAlignment = HorizontalAlignment.Right;
+            installBtn.Click += delegate { StartInstallation(); };
+            footer.Children.Add(backBtn);
+            footer.Children.Add(installBtn);
+            Grid.SetRow(footer, 2);
+            grid.Children.Add(footer);
+
+            return grid;
+        }
+
+        private CheckBox MakeOptionCheck(string text, bool isChecked)
+        {
+            var chk = new CheckBox
+            {
+                Content = new TextBlock
+                {
+                    Text = text,
+                    Foreground = Theme.FgPrimary,
+                    FontSize = 12.5,
+                    TextWrapping = TextWrapping.Wrap,
+                    VerticalAlignment = VerticalAlignment.Center
+                },
+                IsChecked = isChecked,
+                Margin = new Thickness(0, 0, 0, 12),
+                Cursor = Cursors.Hand
+            };
+            chk.Template = BuildAppleCheckBoxTemplate();
+            return chk;
+        }
+
+        private static ControlTemplate BuildAppleCheckBoxTemplate()
+        {
+            var tpl = new ControlTemplate(typeof(CheckBox));
+            var gridFactory = new FrameworkElementFactory(typeof(Grid));
+            var c1 = new FrameworkElementFactory(typeof(ColumnDefinition));
+            c1.SetValue(ColumnDefinition.WidthProperty, new GridLength(24));
+            var c2 = new FrameworkElementFactory(typeof(ColumnDefinition));
+            c2.SetValue(ColumnDefinition.WidthProperty, new GridLength(1, GridUnitType.Star));
+            gridFactory.AppendChild(c1);
+            gridFactory.AppendChild(c2);
+
+            var box = new FrameworkElementFactory(typeof(Border), "box");
+            box.SetValue(Border.WidthProperty, 17.0);
+            box.SetValue(Border.HeightProperty, 17.0);
+            box.SetValue(Border.CornerRadiusProperty, new CornerRadius(5));
+            box.SetValue(Border.BackgroundProperty, Theme.BgInput);
+            box.SetValue(Border.BorderBrushProperty, Theme.BorderRim);
+            box.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+            box.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Left);
+            box.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+            box.SetValue(Grid.ColumnProperty, 0);
+
+            var mark = new FrameworkElementFactory(typeof(TextBlock), "mark");
+            mark.SetValue(TextBlock.TextProperty, "✓");
+            mark.SetValue(TextBlock.FontSizeProperty, 11.5);
+            mark.SetValue(TextBlock.FontWeightProperty, FontWeights.Bold);
+            mark.SetValue(TextBlock.ForegroundProperty, Brushes.White);
+            mark.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            mark.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+            mark.SetValue(UIElement.VisibilityProperty, Visibility.Collapsed);
+            box.AppendChild(mark);
+
+            var cp = new FrameworkElementFactory(typeof(ContentPresenter));
+            cp.SetValue(Grid.ColumnProperty, 1);
+            cp.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+
+            gridFactory.AppendChild(box);
+            gridFactory.AppendChild(cp);
+            tpl.VisualTree = gridFactory;
+
+            var checkedTrigger = new Trigger { Property = CheckBox.IsCheckedProperty, Value = true };
+            checkedTrigger.Setters.Add(new Setter(Border.BackgroundProperty, Theme.Accent, "box"));
+            checkedTrigger.Setters.Add(new Setter(Border.BorderBrushProperty, Theme.Accent, "box"));
+            checkedTrigger.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Visible, "mark"));
+            tpl.Triggers.Add(checkedTrigger);
+
+            return tpl;
+        }
+
+        // ============================================================ Page 3: Progress
+        private UIElement BuildProgressPage()
+        {
+            var grid = new Grid();
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var head = new StackPanel { Margin = new Thickness(0, 0, 0, 14) };
+            _progHeadline = new TextBlock
+            {
+                Text = "正在配置 声映 Sona…",
+                FontSize = 20,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Theme.FgPrimary
+            };
+            _progSubline = new TextBlock
+            {
+                Text = "请稍候，正在准备运行环境与本地模型。",
+                FontSize = 12.5,
+                Foreground = Theme.FgSecondary,
+                Margin = new Thickness(0, 4, 0, 12)
+            };
+            head.Children.Add(_progHeadline);
+            head.Children.Add(_progSubline);
+
+            _progTrack = new Border
+            {
+                Height = 6,
+                CornerRadius = new CornerRadius(3),
+                Background = Theme.Brush(255, 255, 255, 24),
+                ClipToBounds = true
+            };
+            _progFill = new Border
+            {
+                Height = 6,
+                Width = 36,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                CornerRadius = new CornerRadius(3),
+                Background = Theme.Accent
+            };
+            _progTrack.Child = _progFill;
+            head.Children.Add(_progTrack);
+
+            Grid.SetRow(head, 0);
+            grid.Children.Add(head);
+
+            // Stepper card + collapsible log viewer
+            var body = new Grid();
+            body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            var stepCard = new Border
+            {
+                Background = Theme.BgCard,
+                BorderBrush = Theme.BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(16, 12, 16, 12),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            var stepPanel = new StackPanel();
+            string[] names = new string[]
+            {
+                "检测并配置 Python 独立虚拟环境 (.venv)",
+                "初始化目录结构与本地配置文件",
+                "核验推理引擎与语音 / 翻译模型权重",
+                "生成启动入口与桌面快捷方式"
+            };
+            for (int i = 0; i < names.Length; i++)
+            {
+                var row = new Grid { Margin = new Thickness(0, 5, 0, 5) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var dot = new Ellipse
+                {
+                    Width = 9, Height = 9,
+                    Fill = Theme.Brush(255, 255, 255, 45),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Left
+                };
+                var lbl = new TextBlock
+                {
+                    Text = names[i],
+                    FontSize = 13,
+                    Foreground = Theme.FgSecondary,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                var st = new TextBlock
+                {
+                    Text = "等待中",
+                    FontSize = 11.5,
+                    Foreground = Theme.FgMuted,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(dot, 0);
+                Grid.SetColumn(lbl, 1);
+                Grid.SetColumn(st, 2);
+                row.Children.Add(dot);
+                row.Children.Add(lbl);
+                row.Children.Add(st);
+                stepPanel.Children.Add(row);
+
+                _stepDots.Add(dot);
+                _stepLabels.Add(lbl);
+                _stepStates.Add(st);
+            }
+            stepCard.Child = stepPanel;
+            Grid.SetRow(stepCard, 0);
+            body.Children.Add(stepCard);
+
+            _logToggleBtn = new Button
+            {
+                Content = "▸ 查看详细安装日志",
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Foreground = Theme.FgSecondary,
+                FontSize = 12,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Padding = new Thickness(2, 4, 8, 4),
+                Cursor = Cursors.Hand
+            };
+            _logToggleBtn.Click += delegate
+            {
+                bool show = _logContainer.Visibility != Visibility.Visible;
+                _logContainer.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+                _logToggleBtn.Content = show ? "▾ 收起详细安装日志" : "▸ 查看详细安装日志";
+            };
+            Grid.SetRow(_logToggleBtn, 1);
+            body.Children.Add(_logToggleBtn);
+
+            _logBox = new TextBox
+            {
+                IsReadOnly = true,
+                AcceptsReturn = true,
+                TextWrapping = TextWrapping.Wrap,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Background = Theme.BgInput,
+                Foreground = Theme.FgSecondary,
+                BorderThickness = new Thickness(0),
+                FontFamily = Theme.MonoFont,
+                FontSize = 11.5,
+                Padding = new Thickness(10, 8, 10, 8)
+            };
+            _logContainer = new Border
+            {
+                Background = Theme.BgInput,
+                BorderBrush = Theme.BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Visibility = Visibility.Collapsed,
+                Margin = new Thickness(0, 4, 0, 0),
+                Child = _logBox
+            };
+            Grid.SetRow(_logContainer, 2);
+            body.Children.Add(_logContainer);
+
+            Grid.SetRow(body, 1);
+            grid.Children.Add(body);
+
+            var footer = new Grid { Margin = new Thickness(0, 12, 0, 0) };
+            _cancelInstallBtn = MakeSecondaryButton("取消安装");
+            _cancelInstallBtn.HorizontalAlignment = HorizontalAlignment.Right;
+            _cancelInstallBtn.Click += delegate { CancelInstallation(); };
+            footer.Children.Add(_cancelInstallBtn);
+            Grid.SetRow(footer, 2);
+            grid.Children.Add(footer);
+
+            return grid;
+        }
+
+        // ============================================================ Page 4: Finish
+        private UIElement BuildFinishPage()
+        {
+            var grid = new Grid();
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var center = new StackPanel
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                Width = 620
+            };
+
+            _doneBadgeBorder = new Border
+            {
+                Width = 56,
+                Height = 56,
+                CornerRadius = new CornerRadius(28),
+                Background = Theme.OkSoft,
+                BorderBrush = Theme.Ok,
+                BorderThickness = new Thickness(1.5),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 0, 0, 14)
+            };
+            _doneBadgeText = new TextBlock
+            {
+                Text = "✓",
+                FontSize = 26,
+                FontWeight = FontWeights.Bold,
+                Foreground = Theme.Ok,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            _doneBadgeBorder.Child = _doneBadgeText;
+            center.Children.Add(_doneBadgeBorder);
+
+            _doneTitle = new TextBlock
+            {
+                Text = "声映 Sona 已准备就绪",
+                FontSize = 23,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Theme.FgPrimary,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            center.Children.Add(_doneTitle);
+
+            _doneSubtitle = new TextBlock
+            {
+                Text = "全部环境、引擎与模型权重均已就位，现在即可开始体验。",
+                FontSize = 13,
+                Foreground = Theme.FgSecondary,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 6, 0, 18)
+            };
+            center.Children.Add(_doneSubtitle);
+
+            var detailCard = new Border
+            {
+                Background = Theme.BgCard,
+                BorderBrush = Theme.BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(16, 13, 16, 13),
+                Margin = new Thickness(0, 0, 0, 16)
+            };
+            _doneDetailPanel = new StackPanel();
+            detailCard.Child = _doneDetailPanel;
+            center.Children.Add(detailCard);
+
+            _chkLaunchNow = MakeOptionCheck("完成时立即启动 声映 Sona 桌面浮窗", true);
+            _chkLaunchNow.HorizontalAlignment = HorizontalAlignment.Center;
+            center.Children.Add(_chkLaunchNow);
+
+            Grid.SetRow(center, 0);
+            grid.Children.Add(center);
+
+            var footer = new Grid { Margin = new Thickness(0, 10, 0, 0) };
+            var leftBtns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left };
+            _doneSecondaryBtn = MakeSecondaryButton("打开项目目录");
+            _doneSecondaryBtn.Click += delegate
+            {
+                try { Process.Start("explorer.exe", _dirBox.Text); } catch { }
+            };
+            _doneRetryBtn = MakeSecondaryButton("重新检测");
+            _doneRetryBtn.Margin = new Thickness(8, 0, 0, 0);
+            _doneRetryBtn.Visibility = Visibility.Collapsed;
+            _doneRetryBtn.Click += delegate
+            {
+                RefreshPreflight();
+                ShowPage(1);
+            };
+            leftBtns.Children.Add(_doneSecondaryBtn);
+            leftBtns.Children.Add(_doneRetryBtn);
+
+            _donePrimaryBtn = MakePrimaryButton("完成并启动");
+            _donePrimaryBtn.HorizontalAlignment = HorizontalAlignment.Right;
+            _donePrimaryBtn.Click += delegate { CompleteAndExit(); };
+
+            footer.Children.Add(leftBtns);
+            footer.Children.Add(_donePrimaryBtn);
+            Grid.SetRow(footer, 1);
+            grid.Children.Add(footer);
+
+            return grid;
+        }
+
+        // ============================================================ Helpers & Controls
+        private Button MakeChromeIconButton(string text, string tooltip)
+        {
+            var btn = new Button
+            {
+                Content = text,
+                ToolTip = tooltip,
+                Width = 28,
+                Height = 28,
+                Background = Brushes.Transparent,
+                Foreground = Theme.FgSecondary,
+                BorderThickness = new Thickness(0),
+                FontSize = 14,
+                Cursor = Cursors.Hand,
+                Margin = new Thickness(2, 0, 2, 0)
+            };
+            btn.Template = BuildRoundedButtonTemplate(new CornerRadius(14), Brushes.Transparent, Theme.Brush(255, 255, 255, 26));
+            return btn;
+        }
+
+        private Button MakePrimaryButton(string text)
+        {
+            var btn = new Button
+            {
+                Content = text,
+                Foreground = Brushes.White,
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
+                Padding = new Thickness(22, 9, 22, 9),
+                Cursor = Cursors.Hand,
+                BorderThickness = new Thickness(0)
+            };
+            btn.Template = BuildRoundedButtonTemplate(new CornerRadius(10), Theme.Accent, Theme.AccentHover);
+            return btn;
+        }
+
+        private Button MakeSecondaryButton(string text)
+        {
+            var btn = new Button
+            {
+                Content = text,
+                Foreground = Theme.FgPrimary,
+                FontSize = 12.5,
+                FontWeight = FontWeights.Medium,
+                Padding = new Thickness(16, 8, 16, 8),
+                Cursor = Cursors.Hand,
+                BorderThickness = new Thickness(1)
+            };
+            btn.Template = BuildRoundedButtonTemplate(
+                new CornerRadius(10),
+                Theme.Brush(255, 255, 255, 16),
+                Theme.Brush(255, 255, 255, 30),
+                Theme.BorderSubtle);
+            return btn;
+        }
+
+        private static ControlTemplate BuildRoundedButtonTemplate(
+            CornerRadius radius, Brush normalBg, Brush hoverBg, Brush borderBrush = null)
+        {
+            var tpl = new ControlTemplate(typeof(Button));
+            var borderFactory = new FrameworkElementFactory(typeof(Border), "bd");
+            borderFactory.SetValue(Border.BackgroundProperty, normalBg);
+            borderFactory.SetValue(Border.CornerRadiusProperty, radius);
+            borderFactory.SetValue(Border.BorderBrushProperty, borderBrush ?? Brushes.Transparent);
+            borderFactory.SetValue(Border.BorderThicknessProperty, borderBrush != null ? new Thickness(1) : new Thickness(0));
+            borderFactory.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Button.PaddingProperty));
+
+            var cp = new FrameworkElementFactory(typeof(ContentPresenter));
+            cp.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            cp.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            borderFactory.AppendChild(cp);
+
+            tpl.VisualTree = borderFactory;
+
+            var hoverTrigger = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+            hoverTrigger.Setters.Add(new Setter(Border.BackgroundProperty, hoverBg, "bd"));
+            tpl.Triggers.Add(hoverTrigger);
+
+            var disabledTrigger = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
+            disabledTrigger.Setters.Add(new Setter(UIElement.OpacityProperty, 0.45, "bd"));
+            tpl.Triggers.Add(disabledTrigger);
+
+            return tpl;
+        }
+
+        private void ShowPage(int index)
+        {
+            _currentPage = index;
+            for (int i = 0; i < _pages.Count; i++)
+            {
+                _pages[i].Visibility = (i == index) ? Visibility.Visible : Visibility.Collapsed;
+                _stepPills[i].Width = (i == index) ? 22 : 7;
+                _stepPills[i].Background = (i <= index) ? Theme.Accent : Theme.Brush(255, 255, 255, 42);
+            }
+            var fade = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(160));
+            _pages[index].BeginAnimation(UIElement.OpacityProperty, fade);
+        }
+
+        // ============================================================ Pre-flight Check
+        private List<AssetStatus> ScanAssets(string root)
+        {
+            var list = new List<AssetStatus>();
+
+            bool venvOk = File.Exists(System.IO.Path.Combine(root, ".venv", "Scripts", "python.exe"));
+            list.Add(new AssetStatus
+            {
+                Name = "Python 独立环境 (.venv)",
+                Ready = venvOk,
+                Detail = venvOk ? "已就绪" : "待创建",
+                RelativePath = ".venv\\"
+            });
+
+            bool vadOk = File.Exists(System.IO.Path.Combine(root, "models", "silero_vad.onnx"));
+            list.Add(new AssetStatus
+            {
+                Name = "Silero VAD 语音切句",
+                Ready = vadOk,
+                Detail = vadOk ? "已就位" : "将自动下载 (~2 MB)",
+                RelativePath = "models\\silero_vad.onnx",
+                DownloadUrl = "https://github.com/snakers4/silero-vad"
+            });
+
+            bool speechOk = File.Exists(System.IO.Path.Combine(root, "vendor", "speech.cpp", "v0.15.0", "speech.exe"));
+            list.Add(new AssetStatus
+            {
+                Name = "speech.cpp 听写引擎",
+                Ready = speechOk,
+                Detail = speechOk ? "已就位" : "将尝试自动下载",
+                RelativePath = "vendor\\speech.cpp\\v0.15.0\\speech.exe",
+                DownloadUrl = "https://github.com/speech-cpp/speech.cpp/releases/tag/v0.15.0"
+            });
+
+            string speechDir = System.IO.Path.Combine(root, "models", "speech.cpp");
+            bool haasOk = HasFileMatching(speechDir, "*Haas*gguf");
+            bool cohereOk = HasFileMatching(speechDir, "*cohere*gguf");
+            list.Add(new AssetStatus
+            {
+                Name = "语音识别模型 (日语 / 英语混说)",
+                Ready = haasOk && cohereOk,
+                Detail = (haasOk && cohereOk) ? "2/2 已就位" : string.Format("{0}/2 就位", (haasOk ? 1 : 0) + (cohereOk ? 1 : 0)),
+                RelativePath = "models\\speech.cpp\\",
+                DownloadUrl = "https://huggingface.co/sakasegawa"
+            });
+
+            bool llamaOk = File.Exists(System.IO.Path.Combine(root, "vendor", "llama.cpp", "b13101", "llama-server.exe"));
+            list.Add(new AssetStatus
+            {
+                Name = "llama.cpp 翻译引擎",
+                Ready = llamaOk,
+                Detail = llamaOk ? "已就位" : "需放入 vendor\\",
+                RelativePath = "vendor\\llama.cpp\\b13101\\llama-server.exe",
+                DownloadUrl = "https://github.com/ggml-org/llama.cpp/releases"
+            });
+
+            bool mtOk = File.Exists(System.IO.Path.Combine(root, "models", "Hy-MT3-1.8B-Q8_0.gguf"));
+            list.Add(new AssetStatus
+            {
+                Name = "Hy-MT3-1.8B 翻译权重",
+                Ready = mtOk,
+                Detail = mtOk ? "已就位" : "需放入 models\\",
+                RelativePath = "models\\Hy-MT3-1.8B-Q8_0.gguf",
+                DownloadUrl = "https://huggingface.co/tencent"
+            });
+
+            return list;
+        }
+
+        private static bool HasFileMatching(string dir, string pattern)
+        {
+            if (!Directory.Exists(dir)) return false;
+            try
+            {
+                return Directory.GetFiles(dir, pattern, SearchOption.AllDirectories).Length > 0;
+            }
+            catch { return false; }
+        }
+
+        private void RefreshPreflight()
+        {
+            string root = (_dirBox != null && !string.IsNullOrWhiteSpace(_dirBox.Text))
+                ? _dirBox.Text.Trim()
+                : _installDir;
+            var items = ScanAssets(root);
+            int readyCount = 0;
+            foreach (var it in items) if (it.Ready) readyCount++;
+
+            if (_welcomeEnvBadge != null)
+            {
+                _welcomeEnvBadge.Text = (readyCount == items.Count)
+                    ? string.Format("环境检测完成 · 全部 {0}/{1} 项核心组件已就位", readyCount, items.Count)
+                    : string.Format("环境检测完成 · {0}/{1} 项已就位，安装向导将引导补齐剩余组件", readyCount, items.Count);
+            }
+
+            if (_checkListPanel == null) return;
+            _checkListPanel.Children.Clear();
+            foreach (var it in items)
+            {
+                var row = new Grid { Margin = new Thickness(0, 4, 0, 4) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var dot = new Ellipse
+                {
+                    Width = 7, Height = 7,
+                    Fill = it.Ready ? Theme.Ok : Theme.Warn,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Left
+                };
+                var name = new TextBlock
+                {
+                    Text = it.Name,
+                    FontSize = 12,
+                    Foreground = Theme.FgPrimary,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                var detail = new TextBlock
+                {
+                    Text = it.Detail,
+                    FontSize = 11.5,
+                    Foreground = it.Ready ? Theme.Ok : Theme.Warn,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(dot, 0);
+                Grid.SetColumn(name, 1);
+                Grid.SetColumn(detail, 2);
+                row.Children.Add(dot);
+                row.Children.Add(name);
+                row.Children.Add(detail);
+                _checkListPanel.Children.Add(row);
+            }
+        }
+
+        // ============================================================ Installation Runner
+        private void SetStepState(int idx, string state, Brush dotBrush, Brush textBrush)
+        {
+            if (idx < 0 || idx >= _stepDots.Count) return;
+            _stepDots[idx].Fill = dotBrush;
+            _stepStates[idx].Text = state;
+            _stepStates[idx].Foreground = textBrush;
+            _stepLabels[idx].Foreground = (dotBrush == Theme.Accent || dotBrush == Theme.Ok)
+                ? Theme.FgPrimary
+                : Theme.FgSecondary;
+        }
+
+        private void SetProgressFraction(double frac)
+        {
+            double w = _progTrack.ActualWidth > 0 ? _progTrack.ActualWidth : 650.0;
+            double target = Math.Max(20.0, Math.Min(w, w * frac));
+            var anim = new DoubleAnimation(target, TimeSpan.FromMilliseconds(260));
+            anim.EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut };
+            _progFill.BeginAnimation(FrameworkElement.WidthProperty, anim);
+        }
+
+        private void AppendLog(string line)
+        {
+            Dispatcher.BeginInvoke(new Action(delegate
+            {
+                _logBox.AppendText(line + Environment.NewLine);
+                _logBox.ScrollToEnd();
+
+                if (line.Contains("[1/4]"))
+                {
+                    SetStepState(0, "进行中…", Theme.Accent, Theme.Accent);
+                    _progSubline.Text = "正在检测并配置 Python 独立虚拟环境…";
+                    SetProgressFraction(0.22);
+                }
+                else if (line.Contains("[2/4]"))
+                {
+                    SetStepState(0, "已完成", Theme.Ok, Theme.Ok);
+                    SetStepState(1, "进行中…", Theme.Accent, Theme.Accent);
+                    _progSubline.Text = "正在初始化目录结构与本地配置文件…";
+                    SetProgressFraction(0.48);
+                }
+                else if (line.Contains("[3/4]"))
+                {
+                    SetStepState(1, "已完成", Theme.Ok, Theme.Ok);
+                    SetStepState(2, "进行中…", Theme.Accent, Theme.Accent);
+                    _progSubline.Text = "正在核验与准备语音识别及翻译模型…";
+                    SetProgressFraction(0.74);
+                }
+                else if (line.Contains("[4/4]"))
+                {
+                    SetStepState(2, "已完成", Theme.Ok, Theme.Ok);
+                    SetStepState(3, "进行中…", Theme.Accent, Theme.Accent);
+                    _progSubline.Text = "正在生成启动入口与收尾…";
+                    SetProgressFraction(0.92);
+                }
+            }));
+        }
+
+        private async void StartInstallation()
+        {
+            if (_isInstalling) return;
+            _isInstalling = true;
+            _logBox.Clear();
+            for (int i = 0; i < _stepDots.Count; i++)
+            {
+                SetStepState(i, "等待中", Theme.Brush(255, 255, 255, 45), Theme.FgMuted);
+            }
+            _progHeadline.Text = "正在配置 声映 Sona…";
+            _progSubline.Text = "正在启动安装向导任务…";
+            _cancelInstallBtn.IsEnabled = true;
+            ShowPage(2);
+            SetProgressFraction(0.08);
+
+            string root = _dirBox.Text.Trim();
+            string scriptPath = System.IO.Path.Combine(root, "install.ps1");
+            bool doVenv = _chkVenv.IsChecked == true;
+            bool doDownload = _chkDownload.IsChecked == true;
+            bool doShortcut = _chkShortcut.IsChecked == true;
+
+            if (!File.Exists(scriptPath))
+            {
+                AppendLog("[失败] 找不到安装脚本: " + scriptPath);
+                _isInstalling = false;
+                ShowFinishState(1, root);
+                return;
+            }
+
+            var argList = new List<string>();
+            argList.Add("-NoProfile");
+            argList.Add("-ExecutionPolicy");
+            argList.Add("Bypass");
+            argList.Add("-File");
+            argList.Add("\"" + scriptPath + "\"");
+            if (!doVenv) argList.Add("-CheckOnly");
+            else if (!doDownload) argList.Add("-SkipDownload");
+
+            int exitCode = await Task.Run(delegate
+            {
+                try
+                {
+                    var psi = new ProcessStartInfo
+                    {
+                        FileName = "powershell.exe",
+                        Arguments = string.Join(" ", argList.ToArray()),
+                        WorkingDirectory = root,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        StandardOutputEncoding = Encoding.UTF8,
+                        StandardErrorEncoding = Encoding.UTF8
+                    };
+                    var proc = new Process { StartInfo = psi };
+                    _runningProc = proc;
+                    proc.OutputDataReceived += delegate (object s, DataReceivedEventArgs e)
+                    {
+                        if (e.Data != null) AppendLog(e.Data);
+                    };
+                    proc.ErrorDataReceived += delegate (object s, DataReceivedEventArgs e)
+                    {
+                        if (e.Data != null) AppendLog("[STDERR] " + e.Data);
+                    };
+                    proc.Start();
+                    proc.BeginOutputReadLine();
+                    proc.BeginErrorReadLine();
+                    proc.WaitForExit();
+                    int code = proc.ExitCode;
+                    _runningProc = null;
+
+                    // Create desktop shortcut if requested & venv python exists
+                    if ((code == 0 || code == 2) && doShortcut)
+                    {
+                        string pyExe = System.IO.Path.Combine(root, ".venv", "Scripts", "python.exe");
+                        string scScript = System.IO.Path.Combine(root, "scripts", "create_shortcut.py");
+                        if (File.Exists(pyExe) && File.Exists(scScript))
+                        {
+                            AppendLog("正在创建「声映 Sona」桌面快捷方式…");
+                            var scPsi = new ProcessStartInfo
+                            {
+                                FileName = pyExe,
+                                Arguments = "\"" + scScript + "\"",
+                                WorkingDirectory = root,
+                                UseShellExecute = false,
+                                CreateNoWindow = true,
+                                RedirectStandardOutput = true,
+                                RedirectStandardError = true,
+                                StandardOutputEncoding = Encoding.UTF8
+                            };
+                            using (var scProc = Process.Start(scPsi))
+                            {
+                                if (scProc != null)
+                                {
+                                    string scOut = scProc.StandardOutput.ReadToEnd();
+                                    scProc.WaitForExit(10000);
+                                    if (!string.IsNullOrWhiteSpace(scOut)) AppendLog("  " + scOut.Trim());
+                                }
+                            }
+                        }
+                    }
+                    return code;
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("[异常] " + ex.Message);
+                    return 1;
+                }
+            });
+
+            _isInstalling = false;
+            SetStepState(3, exitCode == 1 ? "未完成" : "已完成",
+                exitCode == 1 ? Theme.Err : Theme.Ok,
+                exitCode == 1 ? Theme.Err : Theme.Ok);
+            SetProgressFraction(1.0);
+            ShowFinishState(exitCode, root);
+        }
+
+        private void ShowFinishState(int exitCode, string root)
+        {
+            _lastExitCode = exitCode;
+            _doneDetailPanel.Children.Clear();
+            var assets = ScanAssets(root);
+
+            if (exitCode == 0)
+            {
+                _doneBadgeBorder.Background = Theme.OkSoft;
+                _doneBadgeBorder.BorderBrush = Theme.Ok;
+                _doneBadgeText.Text = "✓";
+                _doneBadgeText.Foreground = Theme.Ok;
+                _doneTitle.Text = "声映 Sona 已准备就绪";
+                _doneSubtitle.Text = "运行环境、推理引擎与全部模型已就位，可以立即开始使用。";
+                _chkLaunchNow.Visibility = Visibility.Visible;
+                _chkLaunchNow.IsChecked = true;
+                _donePrimaryBtn.Content = "完成并启动";
+                _doneRetryBtn.Visibility = Visibility.Collapsed;
+
+                AddTipLine("悬停桌面字幕浮窗即可快速切换 日语 / 英语 / 混说、暂停或添加词条。");
+                AddTipLine("Ctrl + 滚轮直调字号 · Shift + 滚轮调背景透度 · 双击复制当前句。");
+                AddTipLine("右键浮窗呼出控制中心，点击「连接副屏」可扫码在手机或平板同步观看。");
+            }
+            else if (exitCode == 2)
+            {
+                _doneBadgeBorder.Background = Theme.WarnSoft;
+                _doneBadgeBorder.BorderBrush = Theme.Warn;
+                _doneBadgeText.Text = "!";
+                _doneBadgeText.Foreground = Theme.Warn;
+                _doneTitle.Text = "运行环境已就绪，请补齐模型文件";
+                _doneSubtitle.Text = "Python 环境与配置已准备完成。将以下大型文件放入项目对应目录后即可启动：";
+                _chkLaunchNow.Visibility = Visibility.Collapsed;
+                _donePrimaryBtn.Content = "完成";
+                _doneRetryBtn.Visibility = Visibility.Visible;
+
+                foreach (var it in assets)
+                {
+                    if (!it.Ready)
+                    {
+                        AddTipLine(string.Format("{0}  →  放入 {1}", it.Name, it.RelativePath));
+                    }
+                }
+            }
+            else
+            {
+                _doneBadgeBorder.Background = Theme.ErrSoft;
+                _doneBadgeBorder.BorderBrush = Theme.Err;
+                _doneBadgeText.Text = "×";
+                _doneBadgeText.Foreground = Theme.Err;
+                _doneTitle.Text = "安装过程中遇到问题";
+                _doneSubtitle.Text = "请检查下方摘要，或返回查看详细日志后重试。";
+                _chkLaunchNow.Visibility = Visibility.Collapsed;
+                _donePrimaryBtn.Content = "关闭";
+                _doneRetryBtn.Visibility = Visibility.Visible;
+                AddTipLine("常见问题：未安装 Python 3.10+ 或网络访问 PyPI 受限。");
+                AddTipLine("也可在终端手动运行 install.ps1 查看完整输出。");
+            }
+
+            ShowPage(3);
+        }
+
+        private void AddTipLine(string text)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 4) };
+            row.Children.Add(new TextBlock
+            {
+                Text = "•",
+                FontSize = 13,
+                Foreground = Theme.Accent,
+                Margin = new Thickness(0, 0, 8, 0)
+            });
+            row.Children.Add(new TextBlock
+            {
+                Text = text,
+                FontSize = 12.5,
+                Foreground = Theme.FgSecondary,
+                TextWrapping = TextWrapping.Wrap,
+                Width = 560
+            });
+            _doneDetailPanel.Children.Add(row);
+        }
+
+        private void CancelInstallation()
+        {
+            if (_runningProc != null && !_runningProc.HasExited)
+            {
+                try { _runningProc.Kill(); } catch { }
+            }
+            _isInstalling = false;
+            ShowPage(1);
+        }
+
+        private void CompleteAndExit()
+        {
+            if (_lastExitCode == 0 && _chkLaunchNow.Visibility == Visibility.Visible && _chkLaunchNow.IsChecked == true)
+            {
+                string root = _dirBox.Text.Trim();
+                string pyw = System.IO.Path.Combine(root, ".venv", "Scripts", "pythonw.exe");
+                string py = System.IO.Path.Combine(root, ".venv", "Scripts", "python.exe");
+                string launcher = File.Exists(pyw) ? pyw : py;
+                if (File.Exists(launcher))
+                {
+                    try
+                    {
+                        Process.Start(new ProcessStartInfo
+                        {
+                            FileName = launcher,
+                            Arguments = "-m app.main",
+                            WorkingDirectory = root,
+                            UseShellExecute = false
+                        });
+                    }
+                    catch { }
+                }
+            }
+            Close();
+        }
+
+        private void HandleCloseRequest()
+        {
+            if (_isInstalling && _runningProc != null && !_runningProc.HasExited)
+            {
+                try { _runningProc.Kill(); } catch { }
+            }
+            Close();
+        }
+
+        // ============================================================ Automated Visual Self-Test
+        private async void OnSelfTestLoaded(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                string logDir = System.IO.Path.Combine(_installDir, "logs");
+                Directory.CreateDirectory(logDir);
+
+                await Task.Delay(260);
+                CapturePng(System.IO.Path.Combine(logDir, "installer_step1_welcome.png"));
+
+                RefreshPreflight();
+                ShowPage(1);
+                await Task.Delay(260);
+                CapturePng(System.IO.Path.Combine(logDir, "installer_step2_options.png"));
+
+                ShowFinishState(0, _installDir);
+                await Task.Delay(260);
+                CapturePng(System.IO.Path.Combine(logDir, "installer_step4_done.png"));
+
+                Environment.ExitCode = 0;
+            }
+            catch
+            {
+                Environment.ExitCode = 1;
+            }
+            finally
+            {
+                Close();
+            }
+        }
+
+        private void CapturePng(string path)
+        {
+            UpdateLayout();
+            double dpi = 96.0;
+            var source = PresentationSource.FromVisual(this);
+            if (source != null && source.CompositionTarget != null)
+            {
+                dpi = 96.0 * source.CompositionTarget.TransformToDevice.M11;
+            }
+            int w = (int)Math.Ceiling(ActualWidth * dpi / 96.0);
+            int h = (int)Math.Ceiling(ActualHeight * dpi / 96.0);
+            var rtb = new RenderTargetBitmap(w, h, dpi, dpi, PixelFormats.Pbgra32);
+            rtb.Render(this);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(rtb));
+            using (var fs = File.Create(path))
+            {
+                encoder.Save(fs);
+            }
+        }
+    }
+
+    public static class Program
+    {
+        [STAThread]
+        public static int Main(string[] args)
+        {
+            bool selfTest = false;
+            string dirOverride = null;
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (string.Equals(args[i], "--self-test", StringComparison.OrdinalIgnoreCase))
+                {
+                    selfTest = true;
+                }
+                else if (string.Equals(args[i], "--dir", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                {
+                    dirOverride = args[++i];
+                }
+            }
+
+            string baseDir = dirOverride ?? AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
+            var app = new Application();
+            var win = new InstallerWindow(baseDir, selfTest);
+            app.Run(win);
+            return Environment.ExitCode;
+        }
+    }
+}
