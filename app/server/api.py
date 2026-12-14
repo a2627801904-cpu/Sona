@@ -197,6 +197,24 @@ class Hub:
             return_exceptions=True,
         )
 
+    async def close_all(self, code: int = 1001) -> None:
+        """Close every active WebSocket immediately during shutdown."""
+        clients = list(self._clients)
+        self._clients.clear()
+        if not clients:
+            return
+
+        async def _close_one(ws: WebSocket) -> None:
+            try:
+                await asyncio.wait_for(ws.close(code=code), timeout=1.0)
+            except Exception:  # noqa: BLE001
+                pass
+
+        await asyncio.gather(
+            *(_close_one(ws) for ws in clients),
+            return_exceptions=True,
+        )
+
 
 def full_status(ctx: AppContext) -> dict[str, Any]:
     payload: dict[str, Any] = {"type": "status", **ctx.processes.status()}

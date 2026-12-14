@@ -197,6 +197,7 @@ async def run_desktop_backend(ctx: AppContext, args: argparse.Namespace) -> None
 
     await ctx.stop_event.wait()  # type: ignore[attr-defined]
     server.should_exit = True
+    await ctx.hub.close_all()
     try:
         await serve
     except Exception:  # noqa: BLE001

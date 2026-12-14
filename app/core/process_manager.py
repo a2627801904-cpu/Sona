@@ -649,8 +649,11 @@ class ProcessManager:
                     pass
         self._watchdog_task = None
         self._switch_task = None
-        self._asr.kill()
-        self._mt.kill()
+        await asyncio.gather(
+            asyncio.to_thread(self._asr.kill),
+            asyncio.to_thread(self._mt.kill),
+            return_exceptions=True,
+        )
         self._job.close()
         self.asr_state = ASRState.STOPPED
         self.mt_ready = False

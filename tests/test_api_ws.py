@@ -224,3 +224,24 @@ async def test_broadcast_dead_client_evicted():
     await hub.broadcast({"type": "clear"})
     assert dead not in hub._clients
     assert alive.sent == [{"type": "clear"}]
+
+
+async def test_hub_close_all_closes_and_clears_clients():
+    class _CloseWS(_FakeWS):
+        def __init__(self, fail: bool = False):
+            super().__init__(fail=fail)
+            self.closed_code = None
+
+        async def close(self, code: int = 1000):
+            self.closed_code = code
+            if self.fail:
+                raise ConnectionError("already closed")
+
+    hub = Hub()
+    c1 = _CloseWS()
+    c2 = _CloseWS(fail=True)
+    hub._clients.update({c1, c2})
+    await hub.close_all(code=1001)
+    assert c1.closed_code == 1001
+    assert c2.closed_code == 1001
+    assert len(hub._clients) == 0
