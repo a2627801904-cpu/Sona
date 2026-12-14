@@ -15,7 +15,9 @@ param(
     [switch]$SkipDownload
 )
 
-$ErrorActionPreference = "Stop"
+# Use Continue so native tools writing progress to stderr (e.g. uv) never abort under PS 5.1;
+# every native command checks $LASTEXITCODE explicitly.
+$ErrorActionPreference = "Continue"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -61,8 +63,8 @@ if (Test-Path $VenvPy) {
     Write-Warn "尚未创建 .venv 虚拟环境（请直接运行 install.bat 创建）"
 } else {
     if ($UvCmd) {
-        Write-Host "  检测到 uv，正在创建 .venv 并同步依赖…"
-        & uv venv .venv
+        Write-Host "  检测到 uv，正在创建 .venv 虚拟环境…"
+        & uv venv .venv 2>&1 | ForEach-Object { Write-Host "  $_" }
         if ($LASTEXITCODE -ne 0) { Write-Err "uv venv 创建失败"; exit 1 }
     } else {
         $sysPy = $null; $sysArgs = @()
@@ -79,7 +81,7 @@ if (Test-Path $VenvPy) {
             exit 1
         }
         Write-Host "  正在使用 $sysPy 创建 .venv 虚拟环境…"
-        & $sysPy @sysArgs -m venv .venv
+        & $sysPy @sysArgs -m venv .venv 2>&1 | ForEach-Object { Write-Host "  $_" }
         if ($LASTEXITCODE -ne 0) { Write-Err "创建虚拟环境失败"; exit 1 }
     }
     Write-Ok "虚拟环境创建完成: .venv"
@@ -88,10 +90,10 @@ if (Test-Path $VenvPy) {
 if (-not $CheckOnly -and (Test-Path $VenvPy)) {
     Write-Host "  正在安装/校验 Python 依赖（首次约需 1-2 分钟）…"
     if ($UvCmd) {
-        & uv pip install --python $VenvPy -e .
+        & uv pip install --link-mode=copy --python $VenvPy -e . 2>&1 | ForEach-Object { Write-Host "  $_" }
     } else {
-        & $VenvPy -m pip install --upgrade pip
-        & $VenvPy -m pip install -e .
+        & $VenvPy -m pip install --upgrade pip 2>&1 | ForEach-Object { Write-Host "  $_" }
+        & $VenvPy -m pip install -e . 2>&1 | ForEach-Object { Write-Host "  $_" }
     }
     if ($LASTEXITCODE -ne 0) {
         Write-Err "依赖安装失败。若网络访问 PyPI 较慢，可临时设置镜像后重试："

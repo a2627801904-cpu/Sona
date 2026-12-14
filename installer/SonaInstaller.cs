@@ -63,8 +63,10 @@ namespace SonaInstaller
 
     public class InstallerWindow : Window
     {
+        private readonly string _sourceDir;
         private readonly string _installDir;
         private readonly bool _selfTestMode;
+        private readonly bool _autoInstallMode;
 
         private Grid _pageHost;
         private List<UIElement> _pages = new List<UIElement>();
@@ -119,10 +121,12 @@ namespace SonaInstaller
         private bool _isInstalling;
         private int _lastExitCode = -1;
 
-        public InstallerWindow(string startDir, bool selfTest)
+        public InstallerWindow(string sourceDir, string targetDir, bool selfTest, bool autoInstall)
         {
-            _installDir = startDir;
+            _sourceDir = sourceDir;
+            _installDir = targetDir;
             _selfTestMode = selfTest;
+            _autoInstallMode = autoInstall;
 
             Title = "声映 Sona 安装向导";
             Width = 740;
@@ -147,13 +151,17 @@ namespace SonaInstaller
             {
                 Loaded += OnSelfTestLoaded;
             }
+            else if (_autoInstallMode)
+            {
+                Loaded += OnAutoInstallLoaded;
+            }
         }
 
         private void TryLoadWindowIcon()
         {
             try
             {
-                string ico = System.IO.Path.Combine(_installDir, "assets", "app_icon.ico");
+                string ico = System.IO.Path.Combine(_sourceDir, "assets", "app_icon.ico");
                 if (File.Exists(ico))
                 {
                     Icon = BitmapFrame.Create(new Uri(ico, UriKind.Absolute));
@@ -554,9 +562,10 @@ namespace SonaInstaller
                 Padding = new Thickness(10, 6, 10, 6),
                 FontSize = 12.5,
                 FontFamily = Theme.MonoFont,
-                IsReadOnly = true,
+                IsReadOnly = false,
                 VerticalContentAlignment = VerticalAlignment.Center
             };
+            _dirBox.LostFocus += delegate { RefreshPreflight(); };
             var dirInputWrap = new Border
             {
                 Background = Theme.BgInput,
@@ -1453,9 +1462,28 @@ namespace SonaInstaller
         }
 
         // ============================================================ Pre-flight Check
+        private static string NormalizeDir(string p)
+        {
+            try { return System.IO.Path.GetFullPath(p).TrimEnd('\\', '/'); }
+            catch { return (p ?? "").Trim().TrimEnd('\\', '/'); }
+        }
+
+        private static bool PathsEqual(string a, string b)
+        {
+            return string.Equals(NormalizeDir(a), NormalizeDir(b), StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsSubPath(string candidate, string parent)
+        {
+            string c = NormalizeDir(candidate) + "\\";
+            string p = NormalizeDir(parent) + "\\";
+            return c.StartsWith(p, StringComparison.OrdinalIgnoreCase) && !string.Equals(c, p, StringComparison.OrdinalIgnoreCase);
+        }
+
         private List<AssetStatus> ScanAssets(string root)
         {
             var list = new List<AssetStatus>();
+            bool canCopyFromSource = !PathsEqual(root, _sourceDir) && Directory.Exists(_sourceDir);
 
             bool venvOk = File.Exists(System.IO.Path.Combine(root, ".venv", "Scripts", "python.exe"));
             list.Add(new AssetStatus
@@ -1467,58 +1495,144 @@ namespace SonaInstaller
             });
 
             bool vadOk = File.Exists(System.IO.Path.Combine(root, "models", "silero_vad.onnx"));
+            bool vadSrc = canCopyFromSource && File.Exists(System.IO.Path.Combine(_sourceDir, "models", "silero_vad.onnx"));
             list.Add(new AssetStatus
             {
                 Name = "Silero VAD 语音切句",
                 Ready = vadOk,
-                Detail = vadOk ? "已就位" : "将自动下载 (~2 MB)",
+                Detail = vadOk ? "已就位" : (vadSrc ? "将从安装包复制" : "将自动下载 (~2 MB)"),
                 RelativePath = "models\\silero_vad.onnx",
                 DownloadUrl = "https://github.com/snakers4/silero-vad"
             });
 
             bool speechOk = File.Exists(System.IO.Path.Combine(root, "vendor", "speech.cpp", "v0.15.0", "speech.exe"));
+            bool speechSrc = canCopyFromSource && File.Exists(System.IO.Path.Combine(_sourceDir, "vendor", "speech.cpp", "v0.15.0", "speech.exe"));
             list.Add(new AssetStatus
             {
                 Name = "speech.cpp 听写引擎",
                 Ready = speechOk,
-                Detail = speechOk ? "已就位" : "将尝试自动下载",
+                Detail = speechOk ? "已就位" : (speechSrc ? "将从安装包复制" : "将尝试自动下载"),
                 RelativePath = "vendor\\speech.cpp\\v0.15.0\\speech.exe",
                 DownloadUrl = "https://github.com/speech-cpp/speech.cpp/releases/tag/v0.15.0"
             });
 
             string speechDir = System.IO.Path.Combine(root, "models", "speech.cpp");
+            string speechDirSrc = System.IO.Path.Combine(_sourceDir, "models", "speech.cpp");
             bool haasOk = HasFileMatching(speechDir, "*Haas*gguf");
             bool cohereOk = HasFileMatching(speechDir, "*cohere*gguf");
+            bool srcModelsOk = canCopyFromSource && HasFileMatching(speechDirSrc, "*Haas*gguf") && HasFileMatching(speechDirSrc, "*cohere*gguf");
             list.Add(new AssetStatus
             {
                 Name = "语音识别模型 (日语 / 英语混说)",
                 Ready = haasOk && cohereOk,
-                Detail = (haasOk && cohereOk) ? "2/2 已就位" : string.Format("{0}/2 就位", (haasOk ? 1 : 0) + (cohereOk ? 1 : 0)),
+                Detail = (haasOk && cohereOk) ? "2/2 已就位" : (srcModelsOk ? "将从安装包复制" : string.Format("{0}/2 就位", (haasOk ? 1 : 0) + (cohereOk ? 1 : 0))),
                 RelativePath = "models\\speech.cpp\\",
                 DownloadUrl = "https://huggingface.co/sakasegawa"
             });
 
             bool llamaOk = File.Exists(System.IO.Path.Combine(root, "vendor", "llama.cpp", "b13101", "llama-server.exe"));
+            bool llamaSrc = canCopyFromSource && File.Exists(System.IO.Path.Combine(_sourceDir, "vendor", "llama.cpp", "b13101", "llama-server.exe"));
             list.Add(new AssetStatus
             {
                 Name = "llama.cpp 翻译引擎",
                 Ready = llamaOk,
-                Detail = llamaOk ? "已就位" : "需放入 vendor\\",
+                Detail = llamaOk ? "已就位" : (llamaSrc ? "将从安装包复制" : "需放入 vendor\\"),
                 RelativePath = "vendor\\llama.cpp\\b13101\\llama-server.exe",
                 DownloadUrl = "https://github.com/ggml-org/llama.cpp/releases"
             });
 
             bool mtOk = File.Exists(System.IO.Path.Combine(root, "models", "Hy-MT3-1.8B-Q8_0.gguf"));
+            bool mtSrc = canCopyFromSource && File.Exists(System.IO.Path.Combine(_sourceDir, "models", "Hy-MT3-1.8B-Q8_0.gguf"));
             list.Add(new AssetStatus
             {
                 Name = "Hy-MT3-1.8B 翻译权重",
                 Ready = mtOk,
-                Detail = mtOk ? "已就位" : "需放入 models\\",
+                Detail = mtOk ? "已就位" : (mtSrc ? "将从安装包复制" : "需放入 models\\"),
                 RelativePath = "models\\Hy-MT3-1.8B-Q8_0.gguf",
                 DownloadUrl = "https://huggingface.co/tencent"
             });
 
             return list;
+        }
+
+        private void CopyTreeFiltered(string srcDir, string dstDir, bool skipZip)
+        {
+            if (!Directory.Exists(srcDir)) return;
+            Directory.CreateDirectory(dstDir);
+            foreach (string file in Directory.GetFiles(srcDir))
+            {
+                string name = System.IO.Path.GetFileName(file);
+                if (name.EndsWith(".pyc", StringComparison.OrdinalIgnoreCase) ||
+                    name.EndsWith(".pyo", StringComparison.OrdinalIgnoreCase) ||
+                    name.EndsWith(".part", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (skipZip && name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                string dstFile = System.IO.Path.Combine(dstDir, name);
+                bool needCopy = true;
+                if (File.Exists(dstFile))
+                {
+                    var sInfo = new FileInfo(file);
+                    var dInfo = new FileInfo(dstFile);
+                    if (sInfo.Length == dInfo.Length && sInfo.LastWriteTimeUtc == dInfo.LastWriteTimeUtc)
+                        needCopy = false;
+                }
+                if (needCopy)
+                {
+                    File.Copy(file, dstFile, true);
+                }
+            }
+            foreach (string sub in Directory.GetDirectories(srcDir))
+            {
+                string subName = System.IO.Path.GetFileName(sub);
+                if (string.Equals(subName, "__pycache__", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(subName, ".pytest_cache", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                CopyTreeFiltered(sub, System.IO.Path.Combine(dstDir, subName), skipZip);
+            }
+        }
+
+        private void DeployProjectFiles(string targetDir)
+        {
+            Directory.CreateDirectory(targetDir);
+            string[] rootFiles = new string[]
+            {
+                "pyproject.toml", "config.example.yaml", ".env.example",
+                "install.bat", "install.ps1", "start.bat", "start_headless.bat",
+                "README.md"
+            };
+            AppendLog("正在部署程序源码与脚本到: " + targetDir);
+            foreach (string f in rootFiles)
+            {
+                string src = System.IO.Path.Combine(_sourceDir, f);
+                if (File.Exists(src))
+                {
+                    File.Copy(src, System.IO.Path.Combine(targetDir, f), true);
+                }
+            }
+            string[] codeDirs = new string[] { "app", "assets", "presets", "scripts" };
+            foreach (string d in codeDirs)
+            {
+                string src = System.IO.Path.Combine(_sourceDir, d);
+                if (Directory.Exists(src))
+                {
+                    CopyTreeFiltered(src, System.IO.Path.Combine(targetDir, d), false);
+                }
+            }
+            // Sync already-available local engines & models from sourceDir to avoid multi-GB re-download
+            string srcVendor = System.IO.Path.Combine(_sourceDir, "vendor");
+            if (Directory.Exists(srcVendor))
+            {
+                AppendLog("正在同步本地推理引擎 (vendor/)…");
+                CopyTreeFiltered(srcVendor, System.IO.Path.Combine(targetDir, "vendor"), true);
+            }
+            string srcModels = System.IO.Path.Combine(_sourceDir, "models");
+            if (Directory.Exists(srcModels))
+            {
+                AppendLog("正在同步本地模型权重 (models/)，请稍候…");
+                CopyTreeFiltered(srcModels, System.IO.Path.Combine(targetDir, "models"), true);
+            }
+            AppendLog("  [OK]   程序文件与本地资产部署完成");
         }
 
         private static bool HasFileMatching(string dir, string pattern)
@@ -1660,35 +1774,59 @@ namespace SonaInstaller
             ShowPage(3);
             SetProgressFraction(0.08);
 
-            string root = _dirBox.Text.Trim();
-            string scriptPath = System.IO.Path.Combine(root, "install.ps1");
+            string root = NormalizeDir(_dirBox.Text.Trim());
+            if (string.IsNullOrWhiteSpace(root))
+            {
+                AppendLog("[失败] 请指定有效的安装目录。");
+                _isInstalling = false;
+                ShowFinishState(1, root);
+                return;
+            }
+            if (IsSubPath(root, _sourceDir))
+            {
+                AppendLog("[失败] 目标目录不能位于源码目录内部，请选择独立目录（如 E:\\Sona）。");
+                _isInstalling = false;
+                ShowFinishState(1, root);
+                return;
+            }
+
+            bool needDeploy = !PathsEqual(root, _sourceDir);
             bool doVenv = _chkVenv.IsChecked == true;
             bool doDownload = _chkDownload.IsChecked == true;
             bool doDesktopShortcut = _chkDesktopShortcut.IsChecked == true;
             bool doStartMenuShortcut = _chkStartMenuShortcut.IsChecked == true;
             string shortcutName = GetCleanShortcutName();
 
-            if (!File.Exists(scriptPath))
-            {
-                AppendLog("[失败] 找不到安装脚本: " + scriptPath);
-                _isInstalling = false;
-                ShowFinishState(1, root);
-                return;
-            }
-
-            var argList = new List<string>();
-            argList.Add("-NoProfile");
-            argList.Add("-ExecutionPolicy");
-            argList.Add("Bypass");
-            argList.Add("-File");
-            argList.Add("\"" + scriptPath + "\"");
-            if (!doVenv) argList.Add("-CheckOnly");
-            else if (!doDownload) argList.Add("-SkipDownload");
-
             int exitCode = await Task.Run(delegate
             {
                 try
                 {
+                    if (needDeploy)
+                    {
+                        Dispatcher.BeginInvoke(new Action(delegate
+                        {
+                            _progSubline.Text = "正在部署程序文件与本地资产到目标目录…";
+                            SetProgressFraction(0.14);
+                        }));
+                        DeployProjectFiles(root);
+                    }
+
+                    string scriptPath = System.IO.Path.Combine(root, "install.ps1");
+                    if (!File.Exists(scriptPath))
+                    {
+                        AppendLog("[失败] 找不到安装脚本: " + scriptPath);
+                        return 1;
+                    }
+
+                    var argList = new List<string>();
+                    argList.Add("-NoProfile");
+                    argList.Add("-ExecutionPolicy");
+                    argList.Add("Bypass");
+                    argList.Add("-File");
+                    argList.Add("\"" + scriptPath + "\"");
+                    if (!doVenv) argList.Add("-CheckOnly");
+                    else if (!doDownload) argList.Add("-SkipDownload");
+
                     var psi = new ProcessStartInfo
                     {
                         FileName = "powershell.exe",
@@ -1740,6 +1878,19 @@ namespace SonaInstaller
                 exitCode == 1 ? Theme.Err : Theme.Ok);
             SetProgressFraction(1.0);
             ShowFinishState(exitCode, root);
+
+            if (_autoInstallMode)
+            {
+                try
+                {
+                    string logOut = System.IO.Path.Combine(root, "logs", "installer_run.log");
+                    Directory.CreateDirectory(System.IO.Path.GetDirectoryName(logOut));
+                    File.WriteAllText(logOut, _logBox.Text, Encoding.UTF8);
+                }
+                catch { }
+                Environment.ExitCode = exitCode;
+                Close();
+            }
         }
 
         private void ShowFinishState(int exitCode, string root)
@@ -1869,6 +2020,13 @@ namespace SonaInstaller
             Close();
         }
 
+        private void OnAutoInstallLoaded(object sender, RoutedEventArgs e)
+        {
+            RefreshPreflight();
+            UpdateShortcutPreview();
+            StartInstallation();
+        }
+
         // ============================================================ Automated Visual Self-Test
         private async void OnSelfTestLoaded(object sender, RoutedEventArgs e)
         {
@@ -1930,6 +2088,7 @@ namespace SonaInstaller
         public static int Main(string[] args)
         {
             bool selfTest = false;
+            bool autoInstall = false;
             string dirOverride = null;
             for (int i = 0; i < args.Length; i++)
             {
@@ -1937,15 +2096,20 @@ namespace SonaInstaller
                 {
                     selfTest = true;
                 }
+                else if (string.Equals(args[i], "--auto-install", StringComparison.OrdinalIgnoreCase))
+                {
+                    autoInstall = true;
+                }
                 else if (string.Equals(args[i], "--dir", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
                 {
                     dirOverride = args[++i];
                 }
             }
 
-            string baseDir = dirOverride ?? AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
+            string sourceDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
+            string targetDir = dirOverride ?? sourceDir;
             var app = new Application();
-            var win = new InstallerWindow(baseDir, selfTest);
+            var win = new InstallerWindow(sourceDir, targetDir, selfTest, autoInstall);
             app.Run(win);
             return Environment.ExitCode;
         }

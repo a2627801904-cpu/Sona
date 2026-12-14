@@ -61,7 +61,7 @@ def _write_shortcut(shortcut: Path, target: Path) -> Path:
         str(icon),
     )
     with tempfile.NamedTemporaryFile(
-        "w", suffix=".vbs", delete=False, encoding="utf-8"
+        "w", suffix=".vbs", delete=False, encoding="utf-16"
     ) as handle:
         handle.write(script)
         script_path = handle.name
