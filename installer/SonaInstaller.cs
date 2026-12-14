@@ -126,7 +126,7 @@ namespace SonaInstaller
             FontFamily = Theme.UiFont;
             Foreground = Theme.FgPrimary;
             TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
-            TextOptions.SetTextRenderingMode(this, TextRenderingMode.ClearType);
+            TextOptions.SetTextRenderingMode(this, TextRenderingMode.Grayscale);
 
             TryLoadWindowIcon();
             Content = BuildRootChrome();
@@ -1556,14 +1556,10 @@ namespace SonaInstaller
         private void CapturePng(string path)
         {
             UpdateLayout();
-            double dpi = 96.0;
-            var source = PresentationSource.FromVisual(this);
-            if (source != null && source.CompositionTarget != null)
-            {
-                dpi = 96.0 * source.CompositionTarget.TransformToDevice.M11;
-            }
-            int w = (int)Math.Ceiling(ActualWidth * dpi / 96.0);
-            int h = (int)Math.Ceiling(ActualHeight * dpi / 96.0);
+            double scale = 3.0;
+            double dpi = 96.0 * scale;
+            int w = (int)Math.Ceiling(ActualWidth * scale);
+            int h = (int)Math.Ceiling(ActualHeight * scale);
             var rtb = new RenderTargetBitmap(w, h, dpi, dpi, PixelFormats.Pbgra32);
             rtb.Render(this);
             var encoder = new PngBitmapEncoder();
