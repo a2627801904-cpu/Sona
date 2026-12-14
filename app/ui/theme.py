@@ -302,6 +302,29 @@ QFrame#hoverDock QPushButton:pressed {{
 QFrame#hoverDock QPushButton:checked {{
     background: rgba(10, 132, 255, 220);
 }}
+QFrame#hoverDock QPushButton#dockModePill {{
+    background: rgba(255, 255, 255, 16);
+    color: {FG_PRIMARY};
+    border: 1px solid rgba(255, 255, 255, 24);
+    border-radius: 11px;
+    padding: 0 8px;
+    min-width: 28px;
+    max-width: 56px;
+    min-height: 22px;
+    max-height: 22px;
+    font-family: {UI_FONT_FAMILY};
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+}}
+QFrame#hoverDock QPushButton#dockModePill:hover {{
+    background: rgba(10, 132, 255, 68);
+    border-color: rgba(10, 132, 255, 160);
+}}
+QFrame#hoverDock QPushButton#dockModePill:disabled {{
+    color: {FG_MUTED};
+    background: rgba(255, 255, 255, 8);
+}}
 QFrame#hoverDock QFrame.dockSep {{
     background: rgba(255, 255, 255, 28);
     min-width: 1px;
@@ -631,5 +654,56 @@ QFrame#qrCard {{
     background: #FFFFFF;
     border-radius: 18px;
     padding: 12px;
+}}
+QPushButton.tokenChip {{
+    background: rgba(255, 255, 255, 14);
+    color: {FG_PRIMARY};
+    border: 1px solid rgba(255, 255, 255, 22);
+    border-radius: 12px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 500;
+}}
+QPushButton.tokenChip:hover {{
+    background: rgba(10, 132, 255, 52);
+    border-color: rgba(10, 132, 255, 160);
+    color: #FFFFFF;
+}}
+QPushButton.tokenChip:pressed {{
+    background: rgba(10, 132, 255, 120);
+}}
+QLabel.chipHint {{
+    color: {FG_MUTED};
+    font-size: 11px;
+}}
+QPushButton#disclosureBtn {{
+    background: transparent;
+    color: {FG_SECONDARY};
+    border: none;
+    border-radius: 8px;
+    padding: 4px 2px;
+    font-size: 12px;
+    font-weight: 500;
+    text-align: left;
+}}
+QPushButton#disclosureBtn:hover {{
+    color: {FG_PRIMARY};
+}}
+QFrame#undoBar {{
+    background: rgba(10, 132, 255, 24);
+    border: 1px solid rgba(10, 132, 255, 82);
+    border-radius: 10px;
+}}
+QPushButton#undoAction {{
+    background: rgba(10, 132, 255, 190);
+    color: #FFFFFF;
+    border: none;
+    border-radius: 8px;
+    padding: 3px 11px;
+    font-size: 11.5px;
+    font-weight: 600;
+}}
+QPushButton#undoAction:hover {{
+    background: {ACCENT};
 }}
 """

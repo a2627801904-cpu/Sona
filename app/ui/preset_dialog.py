@@ -12,8 +12,10 @@ from typing import Any
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
+    QApplication,
     QComboBox,
     QDialog,
+    QFrame,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
@@ -25,6 +27,7 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
+    QWidget,
 )
 
 from app.core.config import PresetManager
@@ -32,6 +35,33 @@ from app.core.glossary import lint_preset, merge_quick_term
 from app.ui.theme import dialog_qss
 
 _ALIAS_SPLIT = re.compile(r"[,，]")
+_TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z0-9'-]{1,}|[\u30A0-\u30FFー]{2,}|[\u4E00-\u9FFF]{2,}")
+_STOP_WORDS = frozenset({
+    "the", "and", "for", "are", "but", "not", "you", "all", "can", "had", "her",
+    "was", "one", "our", "out", "has", "his", "how", "its", "may", "new", "now",
+    "see", "two", "way", "who", "did", "get", "let", "put", "say", "she", "too",
+    "use", "is", "to", "in", "of", "on", "at", "we", "it", "he", "be", "or",
+    "an", "as", "by", "do", "go", "if", "my", "no", "so", "up", "us", "this",
+    "that", "with", "have", "from", "they", "will", "what", "when", "need",
+})
+
+
+def extract_term_tokens(text: str, limit: int = 8) -> list[str]:
+    """Extract candidate terms/misheard words from a subtitle line for 1-tap fill."""
+    seen: set[str] = set()
+    out: list[str] = []
+    for m in _TOKEN_RE.findall(text or ""):
+        tok = m.strip("-'")
+        if len(tok) < 2:
+            continue
+        low = tok.lower()
+        if low in _STOP_WORDS or low in seen:
+            continue
+        seen.add(low)
+        out.append(tok)
+        if len(out) >= limit:
+            break
+    return out
 
 
 class PresetEditorDialog(QDialog):
@@ -46,6 +76,7 @@ class PresetEditorDialog(QDialog):
         super().__init__(parent)
         self.presets = presets
         self._loading = False
+        self._undo_stack: list[list[tuple[int, str, str, str]]] = []
         self.setWindowTitle("编辑术语预设")
         self.setStyleSheet(dialog_qss())
         self.setMinimumSize(660, 580)
@@ -144,6 +175,21 @@ class PresetEditorDialog(QDialog):
         self.lint_label.setWordWrap(True)
         root.addWidget(self.lint_label)
 
+        # Forgiving inline undo banner (shown only when rows were deleted)
+        self.undo_bar = QFrame(self)
+        self.undo_bar.setObjectName("undoBar")
+        undo_lay = QHBoxLayout(self.undo_bar)
+        undo_lay.setContentsMargins(12, 6, 8, 6)
+        undo_lay.setSpacing(8)
+        self.undo_label = QLabel("", self.undo_bar)
+        undo_lay.addWidget(self.undo_label, 1)
+        self.undo_btn = QPushButton("撤销 (Ctrl+Z)", self.undo_bar)
+        self.undo_btn.setObjectName("undoAction")
+        self.undo_btn.clicked.connect(self._undo_delete)
+        undo_lay.addWidget(self.undo_btn)
+        self.undo_bar.hide()
+        root.addWidget(self.undo_bar)
+
         self._lint_timer = QTimer(self)
         self._lint_timer.setSingleShot(True)
         self._lint_timer.setInterval(180)
@@ -176,6 +222,8 @@ class PresetEditorDialog(QDialog):
         name = self.preset_combo.currentData()
         if not name or not self.presets.exists(name):
             return
+        self._undo_stack.clear()
+        self.undo_bar.hide()
         self._loading = True
         try:
             preset = self.presets.get(name)
@@ -235,11 +283,55 @@ class PresetEditorDialog(QDialog):
         rows = sorted({i.row() for i in self.table.selectedIndexes()}, reverse=True)
         if not rows and self.table.currentRow() >= 0:
             rows = [self.table.currentRow()]
+        if not rows:
+            return
+        snapshot: list[tuple[int, str, str, str]] = []
+        for row in sorted(rows):
+            s = self.table.item(row, 0).text() if self.table.item(row, 0) else ""
+            t = self.table.item(row, 1).text() if self.table.item(row, 1) else ""
+            a = self.table.item(row, 2).text() if self.table.item(row, 2) else ""
+            snapshot.append((row, s, t, a))
+        self._undo_stack.append(snapshot)
         for row in rows:
             self.table.removeRow(row)
+        self.undo_label.setText(f"已移除 {len(snapshot)} 条术语（未保存前可随时撤销）")
+        self.undo_bar.show()
+        self._refresh_lint()
+
+    def _undo_delete(self) -> None:
+        if not self._undo_stack:
+            return
+        snapshot = self._undo_stack.pop()
+        self._loading = True
+        try:
+            for row, s, t, a in snapshot:
+                idx = min(row, self.table.rowCount())
+                self.table.insertRow(idx)
+                self.table.setItem(idx, 0, QTableWidgetItem(s))
+                self.table.setItem(idx, 1, QTableWidgetItem(t))
+                self.table.setItem(idx, 2, QTableWidgetItem(a))
+        finally:
+            self._loading = False
+        if self._undo_stack:
+            self.undo_label.setText(f"还有 {len(self._undo_stack)} 步可撤销")
+        else:
+            self.undo_bar.hide()
+        self._apply_filter(self.search_input.text())
         self._refresh_lint()
 
     def keyPressEvent(self, event: Any) -> None:
+        mods = event.modifiers()
+        if (mods & Qt.ControlModifier) and event.key() == Qt.Key_F:
+            self.search_input.setFocus()
+            self.search_input.selectAll()
+            return
+        if (mods & Qt.ControlModifier) and event.key() == Qt.Key_S:
+            self._save()
+            return
+        if (mods & Qt.ControlModifier) and event.key() == Qt.Key_Z:
+            if self.table.state() != QTableWidget.EditingState and self._undo_stack:
+                self._undo_delete()
+                return
         if event.key() == Qt.Key_Delete and self.table.hasFocus():
             if self.table.state() != QTableWidget.EditingState:
                 self._delete_selected()
@@ -362,6 +454,7 @@ class QuickTermDialog(QDialog):
         head.addStretch(1)
         root.addLayout(head)
 
+        self.token_buttons: list[QPushButton] = []
         if latest_source or latest_translation:
             preview_lines = []
             if latest_source:
@@ -373,6 +466,27 @@ class QuickTermDialog(QDialog):
             preview.setWordWrap(True)
             preview.setTextInteractionFlags(Qt.TextSelectableByMouse)
             root.addWidget(preview)
+
+            tokens = extract_term_tokens(latest_source)
+            if tokens:
+                hint = QLabel("点选词块直填原文 · Shift+点击填入错听别名", self)
+                hint.setProperty("class", "chipHint")
+                root.addWidget(hint)
+                row_box: QHBoxLayout | None = None
+                for i, tok in enumerate(tokens):
+                    if i % 4 == 0:
+                        row_box = QHBoxLayout()
+                        row_box.setSpacing(6)
+                        root.addLayout(row_box)
+                    btn = QPushButton(tok, self)
+                    btn.setProperty("class", "tokenChip")
+                    btn.setToolTip("点击填入规范原文；Shift+点击填入 ASR 错听别名")
+                    btn.clicked.connect(lambda _checked=False, w=tok: self._pick_token(w))
+                    assert row_box is not None
+                    row_box.addWidget(btn)
+                    self.token_buttons.append(btn)
+                if row_box is not None:
+                    row_box.addStretch(1)
 
         root.addWidget(QLabel("规范原文（source，必填）", self))
         self.source_input = QLineEdit(self)
@@ -386,17 +500,29 @@ class QuickTermDialog(QDialog):
         self.target_input.textChanged.connect(self._refresh_lint)
         root.addWidget(self.target_input)
 
-        root.addWidget(QLabel("ASR 错听别名（可选，逗号分隔，供 Cohere 纠错）", self))
-        self.alias_input = QLineEdit(self)
+        # Progressive disclosure for advanced ASR alias / Haas reading fields
+        self.advanced_toggle = QPushButton("▸ 高级：ASR 错听别名与日语读音", self)
+        self.advanced_toggle.setObjectName("disclosureBtn")
+        self.advanced_toggle.clicked.connect(self._toggle_advanced)
+        root.addWidget(self.advanced_toggle)
+
+        self.advanced_box = QWidget(self)
+        adv_lay = QVBoxLayout(self.advanced_box)
+        adv_lay.setContentsMargins(0, 2, 0, 2)
+        adv_lay.setSpacing(8)
+        adv_lay.addWidget(QLabel("ASR 错听别名（可选，逗号分隔，供 Cohere 纠错）", self.advanced_box))
+        self.alias_input = QLineEdit(self.advanced_box)
         self.alias_input.setPlaceholderText("例如：Cartesia, Kartethyia")
         self.alias_input.textChanged.connect(self._refresh_lint)
-        root.addWidget(self.alias_input)
+        adv_lay.addWidget(self.alias_input)
 
-        root.addWidget(QLabel("Haas 日语读音（可选，格式 写法=读音）", self))
-        self.keyword_input = QLineEdit(self)
+        adv_lay.addWidget(QLabel("Haas 日语读音（可选，格式 写法=读音）", self.advanced_box))
+        self.keyword_input = QLineEdit(self.advanced_box)
         self.keyword_input.setPlaceholderText("例如：吟霖=いんりん")
         self.keyword_input.textChanged.connect(self._refresh_lint)
-        root.addWidget(self.keyword_input)
+        adv_lay.addWidget(self.keyword_input)
+        root.addWidget(self.advanced_box)
+        self._set_advanced_visible(False)
 
         self.lint_label = QLabel("输入原文与译文后按回车或点击保存即可热生效", self)
         self.lint_label.setObjectName("lintBar")
@@ -415,6 +541,35 @@ class QuickTermDialog(QDialog):
         self.save_btn.clicked.connect(self._save)
         bottom.addWidget(self.save_btn)
         root.addLayout(bottom)
+
+    def _set_advanced_visible(self, visible: bool) -> None:
+        self.advanced_box.setVisible(visible)
+        self.advanced_toggle.setText(
+            "▾ 隐藏高级选项（ASR 别名 / 日语读音）"
+            if visible
+            else "▸ 高级：ASR 错听别名与日语读音"
+        )
+        self.adjustSize()
+
+    def _toggle_advanced(self) -> None:
+        self._set_advanced_visible(not self.advanced_box.isVisible())
+
+    def _pick_token(self, word: str, to_alias: bool | None = None) -> None:
+        """One-tap fill: populates source, or appends to aliases when Shift-clicked / source filled."""
+        shift = bool(QApplication.keyboardModifiers() & Qt.ShiftModifier)
+        existing_src = self.source_input.text().strip()
+        want_alias = to_alias if to_alias is not None else (
+            shift or (bool(existing_src) and existing_src.lower() != word.lower())
+        )
+        if want_alias:
+            cur = [a.strip() for a in _ALIAS_SPLIT.split(self.alias_input.text()) if a.strip()]
+            if not any(a.lower() == word.lower() for a in cur):
+                cur.append(word)
+            self.alias_input.setText(", ".join(cur))
+            self._set_advanced_visible(True)
+        else:
+            self.source_input.setText(word)
+            self.target_input.setFocus()
 
     def _refresh_lint(self) -> None:
         src = self.source_input.text().strip()

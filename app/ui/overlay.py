@@ -34,6 +34,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QColor,
+    QContextMenuEvent,
     QCursor,
     QFont,
     QFontMetrics,
@@ -42,6 +43,7 @@ from PySide6.QtGui import (
     QPainterPath,
     QPen,
     QPixmap,
+    QWheelEvent,
 )
 from PySide6.QtWidgets import (
     QApplication,
@@ -633,6 +635,7 @@ class SubtitleOverlay(QWidget):
         self._resize_mode: str | None = None
         self._resize_origin = QPoint()
         self._resize_geom = QRect()
+        self._snap_guides: list[tuple[str, int]] = []
         self._last_activity = time.time()
         self._ready = False
         self._locate_until = 0.0
@@ -665,6 +668,14 @@ class SubtitleOverlay(QWidget):
         self.dock_status_dot.setFixedSize(8, 8)
         self.dock_status_dot.setStyleSheet(status_dot_style(WARN))
         dock_layout.addWidget(self.dock_status_dot)
+
+        self.dock_mode_btn = QPushButton(
+            self._mode_short_label(modes[0][0] if modes else ""), self.hover_dock
+        )
+        self.dock_mode_btn.setObjectName("dockModePill")
+        self.dock_mode_btn.setToolTip("点击快速切换识别模式")
+        self.dock_mode_btn.clicked.connect(self._cycle_mode)
+        dock_layout.addWidget(self.dock_mode_btn)
 
         sep1 = QFrame(self.hover_dock)
         sep1.setProperty("class", "dockSep")
@@ -963,25 +974,55 @@ class SubtitleOverlay(QWidget):
 
         self.popover.adjustSize()
 
+    @staticmethod
+    def _mode_short_label(mode_key: str) -> str:
+        mapping = {"ja": "JA", "en": "EN", "mixed": "MIX"}
+        key = str(mode_key or "").strip().lower()
+        return mapping.get(key, key.upper()[:4] or "ASR")
+
+    def _cycle_mode(self) -> None:
+        if self._switching:
+            return
+        count = self.mode_combo.count()
+        if count <= 0:
+            return
+        if self._status.get("asr_state") == "error":
+            self._retry_engine()
+            return
+        if count == 1:
+            return
+        cur = self.mode_combo.currentIndex()
+        nxt = (cur + 1) % count
+        mode = self.mode_combo.itemData(nxt)
+        if mode:
+            self.controller.switch_mode(mode)
+
     def _retry_engine(self) -> None:
         mode = self.mode_combo.currentData() or self._status.get("asr_mode")
         if mode:
             self.controller.switch_mode(mode)
 
-    def _toggle_popover(self) -> None:
-        if self.popover.isVisible():
+    def _toggle_popover(self, anchor_pos: Any = None) -> None:
+        if self.popover.isVisible() and not isinstance(anchor_pos, QPoint):
             self.popover.hide()
             self._schedule_hover_check()
             return
         self.popover.adjustSize()
-        # Anchor below the gear, clamped to the current screen.
-        anchor = self.mapToGlobal(QPoint(self.width(), 28))
         screen = self.screen().availableGeometry()
-        x = min(max(screen.left(), anchor.x() - self.popover.width()),
-                screen.right() - self.popover.width())
-        y = anchor.y() + 4
-        if y + self.popover.height() > screen.bottom():
-            y = max(screen.top(), self.mapToGlobal(QPoint(0, 0)).y() - self.popover.height() - 4)
+        if isinstance(anchor_pos, QPoint):
+            x = min(max(screen.left() + 8, anchor_pos.x() - self.popover.width() // 2),
+                    screen.right() - self.popover.width() - 8)
+            y = anchor_pos.y() + 8
+            if y + self.popover.height() > screen.bottom() - 8:
+                y = max(screen.top() + 8, anchor_pos.y() - self.popover.height() - 8)
+        else:
+            # Anchor below the gear, clamped to the current screen.
+            anchor = self.mapToGlobal(QPoint(self.width(), 28))
+            x = min(max(screen.left(), anchor.x() - self.popover.width()),
+                    screen.right() - self.popover.width())
+            y = anchor.y() + 4
+            if y + self.popover.height() > screen.bottom():
+                y = max(screen.top(), self.mapToGlobal(QPoint(0, 0)).y() - self.popover.height() - 4)
         self.popover.move(x, y)
         self.popover.show()
         self.wake()
@@ -1329,6 +1370,14 @@ class SubtitleOverlay(QWidget):
         # Header & hover dock status readout
         mode_key = str(status.get("asr_mode", ""))
         mode_label = self.mode_combo.currentText() or mode_key
+        self.dock_mode_btn.setText(self._mode_short_label(mode_key))
+        self.dock_mode_btn.setEnabled(not self._switching)
+        self.dock_mode_btn.setToolTip(
+            f"当前：{mode_label} · 点击重试"
+            if asr_state == "error"
+            else f"当前：{mode_label} · 点击切换下一模式"
+        )
+        self._position_dock()
         if asr_state == "error":
             self.status_dot.setStyleSheet(status_dot_style(ERR))
             self.dock_status_dot.setStyleSheet(status_dot_style(ERR))
@@ -1706,6 +1755,81 @@ class SubtitleOverlay(QWidget):
             return "bottom"
         return None
 
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
+        if self._click_through or event.button() != Qt.LeftButton:
+            return
+        if self._edge_mode(event.position().toPoint()) is not None:
+            return
+        self._drag_offset = None
+        self._resize_mode = None
+        self._copy_latest_subtitle()
+        event.accept()
+
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
+        if self._click_through:
+            return
+        self._toggle_popover(anchor_pos=event.globalPos())
+        event.accept()
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        if self._click_through:
+            return
+        delta = event.angleDelta().y()
+        if not delta:
+            return
+        step = 1 if delta > 0 else -1
+        mods = event.modifiers()
+        if mods & Qt.ControlModifier:
+            val = max(
+                self.font_slider.minimum(),
+                min(self.font_slider.maximum(), self.font_slider.value() + step),
+            )
+            if val != self.font_slider.value():
+                self.font_slider.setValue(val)
+            self.toast.show_text(f"字号 {val}px", self, 900)
+            self.wake()
+            event.accept()
+            return
+        if mods & Qt.ShiftModifier:
+            val = max(
+                self.opacity_slider.minimum(),
+                min(self.opacity_slider.maximum(), self.opacity_slider.value() + step * 5),
+            )
+            if val != self.opacity_slider.value():
+                self.opacity_slider.setValue(val)
+            self.toast.show_text(f"底框 {val}%", self, 900)
+            self.wake()
+            event.accept()
+            return
+        super().wheelEvent(event)
+
+    def _snap_drag_pos(self, target: QPoint) -> tuple[QPoint, list[tuple[str, int]]]:
+        """Magnetic alignment to screen horizontal center & safe edges."""
+        screen = self.screen().availableGeometry()
+        snap_px = 14
+        x, y = target.x(), target.y()
+        guides: list[tuple[str, int]] = []
+
+        center_x = screen.center().x() - self.width() // 2
+        if abs(x - center_x) <= snap_px:
+            x = center_x
+            guides.append(("v", self.width() // 2))
+        elif abs(x - (screen.left() + 16)) <= snap_px:
+            x = screen.left() + 16
+            guides.append(("v", 2))
+        elif abs(x - (screen.right() - 16 - self.width())) <= snap_px:
+            x = screen.right() - 16 - self.width()
+            guides.append(("v", self.width() - 3))
+
+        if abs(y - (screen.top() + 16)) <= snap_px:
+            y = screen.top() + 16
+            guides.append(("h", 2))
+        elif abs(y - (screen.bottom() - 36 - self.height())) <= snap_px:
+            y = screen.bottom() - 36 - self.height()
+            guides.append(("h", self.height() - 3))
+
+        return QPoint(x, y), guides
+
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() != Qt.LeftButton:
             return
@@ -1740,7 +1864,15 @@ class SubtitleOverlay(QWidget):
                 geom.setHeight(max(48, self._resize_geom.height() + delta.y()))
             self.setGeometry(geom)
         elif self._drag_offset is not None:
-            self.move(event.globalPosition().toPoint() - self._drag_offset)
+            raw_pos = event.globalPosition().toPoint() - self._drag_offset
+            if event.modifiers() & Qt.AltModifier:
+                snapped, guides = raw_pos, []
+            else:
+                snapped, guides = self._snap_drag_pos(raw_pos)
+            self.move(snapped)
+            if guides != self._snap_guides:
+                self._snap_guides = guides
+                self.update()
 
     def mouseReleaseEvent(self, _event: QMouseEvent) -> None:
         # 手动拉伸持久化：宽度始终记住；纵向拉伸记为高度下限 min_height，
@@ -1754,6 +1886,9 @@ class SubtitleOverlay(QWidget):
                 self.state.set("min_height", self.height())  # 拉高 → 记新下限
         self._drag_offset = None
         self._resize_mode = None
+        if self._snap_guides:
+            self._snap_guides = []
+            self.update()
         self._save_timer.start()
         QTimer.singleShot(0, self._fit_height)
 
@@ -1792,14 +1927,23 @@ class SubtitleOverlay(QWidget):
 
     def paintEvent(self, _event: Any) -> None:
         # YouTube-CC minimal: no hover border. Only a 2s hairline dashed frame
-        # when the user asks to locate the window (tray reset / show).
-        if time.time() >= self._locate_until:
+        # when locating, plus delicate Apple-blue magnetic snap guides while dragging.
+        show_locate = time.time() < self._locate_until
+        if not show_locate and not self._snap_guides:
             return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
-        painter.setPen(QPen(QColor(199, 205, 212, 160), 1, Qt.DashLine))
-        painter.setBrush(Qt.NoBrush)
-        painter.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 10, 10)
+        if show_locate:
+            painter.setPen(QPen(QColor(199, 205, 212, 160), 1, Qt.DashLine))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 16, 16)
+        if self._snap_guides:
+            painter.setPen(QPen(QColor(10, 132, 255, 190), 1, Qt.SolidLine))
+            for axis, pos in self._snap_guides:
+                if axis == "v":
+                    painter.drawLine(pos, 6, pos, self.height() - 6)
+                else:
+                    painter.drawLine(6, pos, self.width() - 6, pos)
 
     def closeEvent(self, event: Any) -> None:
         self._save_geometry()

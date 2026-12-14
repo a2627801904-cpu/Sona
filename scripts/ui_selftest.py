@@ -267,6 +267,17 @@ def main() -> int:
         is_toggle and flipped_stream == (not orig_stream) and overlay.streaming_check.isChecked() == orig_stream,
     )
 
+    # Dynamic Island mode pill cycles modes directly
+    overlay.apply_status(status("ready", "ja"))
+    pill_before = overlay.dock_mode_btn.text()
+    calls_before = len(controller.calls)
+    overlay.dock_mode_btn.click()
+    check(
+        "Dynamic Island mode pill cycles ASR mode",
+        pill_before == "JA" and ("mode", "en") in controller.calls[calls_before:],
+        f"pill={pill_before} calls={controller.calls[calls_before:]}",
+    )
+
     overlay.apply_status(status("ready", "ja"))
     overlay._toggle_popover()  # combos live in the popover now
     app.processEvents()
@@ -327,8 +338,8 @@ def main() -> int:
     overlay.apply_status(status("ready", "ja"))
 
     # ------------------------------------------------------ manual stretch
-    from PySide6.QtCore import QPointF as _QPF, Qt as _Qt
-    from PySide6.QtGui import QMouseEvent as _QME
+    from PySide6.QtCore import QPoint as _QP, QPointF as _QPF, Qt as _Qt
+    from PySide6.QtGui import QMouseEvent as _QME, QWheelEvent as _QWE
 
     def _press(x, y):
         overlay.mousePressEvent(_QME(_QME.MouseButtonPress, _QPF(x, y),
@@ -343,6 +354,46 @@ def main() -> int:
     overlay.add_subtitle({"id": 50, "source": "拉伸テスト", "lang": "ja", "asr_ms": 30})
     overlay.add_translation({"id": 50, "translation": "拉伸测试", "mt_ms": 50})
     app.processEvents(); overlay._fit_height()
+
+    # Direct manipulation: Ctrl+Wheel font, Shift+Wheel opacity, double-click copy, magnetic snap
+    fs0 = overlay.canvas.font_size
+    overlay.wheelEvent(_QWE(
+        _QPF(40, 40), _QPF(overlay.x() + 40, overlay.y() + 40),
+        _QP(0, 0), _QP(0, 120), _Qt.NoButton, _Qt.ControlModifier, _Qt.NoScrollPhase, False,
+    ))
+    op0 = overlay.opacity_slider.value()
+    overlay.wheelEvent(_QWE(
+        _QPF(40, 40), _QPF(overlay.x() + 40, overlay.y() + 40),
+        _QP(0, 0), _QP(0, 120), _Qt.NoButton, _Qt.ShiftModifier, _Qt.NoScrollPhase, False,
+    ))
+    check(
+        "HUD Ctrl/Shift+Wheel directly adjusts font and opacity",
+        overlay.canvas.font_size == fs0 + 1 and overlay.opacity_slider.value() == op0 + 5,
+        f"font={fs0}->{overlay.canvas.font_size} op={op0}->{overlay.opacity_slider.value()}",
+    )
+    overlay.font_slider.setValue(fs0)
+    overlay.opacity_slider.setValue(op0)
+
+    overlay.mouseDoubleClickEvent(_QME(
+        _QME.MouseButtonDblClick, _QPF(40, 40),
+        _QPF(overlay.x() + 40, overlay.y() + 40), _Qt.LeftButton, _Qt.LeftButton, _Qt.NoModifier,
+    ))
+    clip_text = app.clipboard().text()
+    check(
+        "HUD double-click copies latest bilingual line",
+        "拉伸テスト" in clip_text and "拉伸测试" in clip_text,
+        repr(clip_text),
+    )
+
+    scr = overlay.screen().availableGeometry()
+    center_x = scr.center().x() - overlay.width() // 2
+    snapped_pt, guides = overlay._snap_drag_pos(_QP(center_x + 8, overlay.y()))
+    check(
+        "HUD magnetic snap aligns to horizontal screen center",
+        snapped_pt.x() == center_x and any(g[0] == "v" for g in guides),
+        f"target={center_x + 8} snapped={snapped_pt.x()} guides={guides}",
+    )
+
     w0, h0 = overlay.width(), overlay.height()
     _press(w0-3, h0//2)
     right_mode = overlay._resize_mode
@@ -412,8 +463,24 @@ def main() -> int:
               and pm.get("t")["glossary"][1]["source"] == "buff"
               and pm.get("t")["glossary"][1]["aliases"] == ["buf", "buffing"])
         dlg.search_input.clear()
+        dlg.show()
         app.processEvents()
-        # row deletion: select row 0 and delete it
+        # row deletion + forgiving Undo restoration
+        dlg.table.selectRow(0)
+        dlg._delete_selected()
+        app.processEvents()
+        undo_visible = dlg.undo_bar.isVisible()
+        rows_after_del = dlg.table.rowCount()
+        dlg._undo_delete()
+        app.processEvents()
+        rows_after_undo = dlg.table.rowCount()
+        undo_hidden = not dlg.undo_bar.isVisible()
+        check(
+            "preset editor row deletion supports instant Undo",
+            undo_visible and rows_after_del == 1 and rows_after_undo == 2 and undo_hidden,
+            f"del={rows_after_del} undo={rows_after_undo}",
+        )
+        # delete row 0 again and save
         dlg.table.selectRow(0)
         dlg._delete_selected()
         dlg._save()
@@ -432,10 +499,33 @@ def main() -> int:
         dlg2.close()
         dlg.close()
 
-        # QuickTermDialog merges new term + alias and hot-reloads
+        # QuickTermDialog: 1-tap token chips + progressive disclosure + hot-reload
         from app.ui.preset_dialog import QuickTermDialog
-        qt = QuickTermDialog(pm, "t", latest_source="Cartesia", latest_translation="卡提", parent=overlay)
-        qt.source_input.setText("Cartethyia")
+        qt = QuickTermDialog(
+            pm, "t",
+            latest_source="We fought Cartesia in Rinascita",
+            latest_translation="我们在黎那汐塔迎战卡提",
+            parent=overlay,
+        )
+        qt.show()
+        app.processEvents()
+        adv_collapsed_initially = not qt.advanced_box.isVisible()
+        chip_texts = [b.text() for b in qt.token_buttons]
+        # 1st tap fills source; 2nd tap appends to alias and auto-discloses advanced fields
+        qt._pick_token("Cartethyia", to_alias=False)
+        qt._pick_token("Cartesia")
+        app.processEvents()
+        adv_expanded_on_alias = qt.advanced_box.isVisible()
+        check(
+            "quick term chips fill source/alias with progressive disclosure",
+            adv_collapsed_initially
+            and "Cartesia" in chip_texts
+            and "Rinascita" in chip_texts
+            and qt.source_input.text() == "Cartethyia"
+            and qt.alias_input.text() == "Cartesia"
+            and adv_expanded_on_alias,
+            f"chips={chip_texts}",
+        )
         qt.target_input.setText("卡提希娅")
         qt.alias_input.setText("Cartesia, Kartethyia")
         qt._save()

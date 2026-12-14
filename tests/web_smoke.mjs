@@ -410,7 +410,7 @@ const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}]/u;
 check("html has no emoji", !emojiRe.test(html));
 check("html uses inline SVG icons", (html.match(/<svg/g) || []).length >= 10);
 check("no setInterval in app.js", !/\bsetInterval\s*\(/.test(appJs));
-check("sw cache bumped to v6", swJs.includes("livesub-hub-v6"));
+check("sw cache bumped to v7", swJs.includes("livesub-hub-v7"));
 check("html declares dark color-scheme meta", html.includes('name="color-scheme" content="dark"'));
 check("css uses @starting-style and prefers-reduced-motion", css.includes("@starting-style") && css.includes("prefers-reduced-motion"));
 
@@ -504,6 +504,53 @@ check("Escape key closes term modal", byId("term-modal").classList.contains("hid
 byId("term-modal").classList.remove("hidden");
 byId("term-modal").onclick({ target: byId("term-modal") });
 check("backdrop click closes term modal", byId("term-modal").classList.contains("hidden"));
+
+// Apple Interaction Paradigm: line double-click copy, token chips + progressive disclosure
+dispatch({ type: "subtitle", id: 88, source: "We fought Cartesia in Rinascita", lang: "en", asr_ms: 15 });
+dispatch({ type: "translation", id: 88, translation: "我们在黎那汐塔迎战卡提", mt_ms: 25 });
+const latestLine = subsEl.children[subsEl.children.length - 1];
+check("subtitle line binds double-click copy", typeof latestLine.ondblclick === "function");
+const actionsBar = latestLine.children[latestLine.children.length - 1];
+const addTermBtn = actionsBar.children.find((b) => b.textContent === "+术语");
+addTermBtn.onclick({ stopPropagation() {} });
+const termChips = byId("term-chips").children.filter((c) => c.classList.contains("term-chip"));
+const advBox = byId("term-adv");
+const advClosedInitially = !advBox.open;
+termChips[0].onclick({});
+const firstFilledSrc = byId("term-source").value === termChips[0].textContent;
+termChips[1].onclick({});
+const secondFilledAliasAndOpenedAdv = byId("term-alias").value.includes(termChips[1].textContent) && advBox.open === true;
+check(
+  "web quick-term token chips fill source/alias & auto-disclose advanced box",
+  termChips.length >= 2 && advClosedInitially && firstFilledSrc && secondFilledAliasAndOpenedAdv,
+  `chips=${termChips.map((c) => c.textContent).join(",")}`,
+);
+byId("term-modal").classList.add("hidden");
+
+// Forgiving Undo on clear
+fetchHandler = async () => ({ ok: true, status: 200, json: async () => ({ ok: true }), statusText: "OK" });
+const linesBeforeClear = subsEl.children.length;
+await byId("btn-clear").onclick();
+dispatch({ type: "clear" });
+const undoBtn = byId("toast").children.find((c) => c.textContent === "撤销");
+check("clear surfaces forgiving Undo toast action", linesBeforeClear > 0 && !!undoBtn);
+if (undoBtn) undoBtn.onclick();
+check("clicking Undo restores cleared subtitles", subsEl.children.length >= linesBeforeClear, `restored=${subsEl.children.length}`);
+
+// Unified keyboard choreography (F zen, 2/1 tabs, ignored inside INPUT)
+sandbox.document.dispatch("keydown", { key: "f", target: { tagName: "BODY" } });
+const fToggledZen = sandbox.document.body.classList.contains("zen-mode");
+sandbox.document.dispatch("keydown", { key: "f", target: { tagName: "INPUT" } });
+const inputIgnored = sandbox.document.body.classList.contains("zen-mode");
+sandbox.document.dispatch("keydown", { key: "f", target: { tagName: "BODY" } });
+sandbox.document.dispatch("keydown", { key: "2", target: { tagName: "BODY" } });
+const key2Desk = byId("tab-desk").classList.contains("active");
+sandbox.document.dispatch("keydown", { key: "1", target: { tagName: "BODY" } });
+const key1Subs = byId("tab-subs").classList.contains("active");
+check(
+  "keyboard shortcuts choreograph zen/tabs and respect focused inputs",
+  fToggledZen && inputIgnored && !sandbox.document.body.classList.contains("zen-mode") && key2Desk && key1Subs,
+);
 
 console.log(failures === 0 ? "\nWEB SMOKE: ALL PASS" : `\nWEB SMOKE: ${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);

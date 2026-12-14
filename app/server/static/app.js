@@ -16,6 +16,8 @@
     sessionId: null,
     atBottom: true,
     zenMode: false,
+    wsConnected: false,
+    clearedSnapshot: null,
     displayMode: localStorage.getItem("livesub_display") || "bilingual",
     history: [],
   };
@@ -52,7 +54,8 @@
     authModal: $("auth-modal"), authInput: $("auth-input"),
     authOk: $("auth-ok"), authCancel: $("auth-cancel"),
     termModal: $("term-modal"), termPresetLabel: $("term-preset-label"),
-    termPreview: $("term-preview"), termSource: $("term-source"),
+    termPreview: $("term-preview"), termChips: $("term-chips"),
+    termAdv: $("term-adv"), termSource: $("term-source"),
     termTarget: $("term-target"), termAlias: $("term-alias"),
     termKeyword: $("term-keyword"), termLint: $("term-lint"),
     termCancel: $("term-cancel"), termOk: $("term-ok"),
@@ -65,8 +68,20 @@
   // ------------------------------------------------------------- toast
 
   let toastTimer = null;
-  function toast(text, msec) {
+  function toast(text, msec, actionLabel, onAction) {
     el.toast.textContent = text;
+    if (actionLabel && typeof onAction === "function") {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "toast-act";
+      btn.textContent = actionLabel;
+      btn.onclick = () => {
+        if (toastTimer) clearTimeout(toastTimer);
+        el.toast.classList.add("hidden");
+        onAction();
+      };
+      el.toast.appendChild(btn);
+    }
     el.toast.classList.remove("hidden");
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.toast.classList.add("hidden"), msec || 2400);
@@ -186,8 +201,9 @@
 
     ws.onopen = () => {
       state.backoff = 1000;
-      el.dot.className = "dot ok";
-      el.conn.textContent = "已连接";
+      state.wsConnected = true;
+      el.dot.className = state.switching ? "dot warn" : "dot ok";
+      el.conn.textContent = state.switching ? "切换中" : "已连接";
       el.btnReconnect.classList.add("hidden");
       scheduleHeartbeat(ws);
     };
@@ -204,6 +220,7 @@
     ws.onclose = () => {
       clearHeartbeat();
       if (state.ws !== ws) return;
+      state.wsConnected = false;
       el.dot.className = "dot err";
       el.conn.textContent = "重连中";
       el.btnReconnect.classList.remove("hidden");
@@ -283,6 +300,24 @@
     }
   }
 
+  function lineCopyPayload(node) {
+    const src = node.querySelector(".src");
+    const dst = node.querySelector(".dst");
+    const srcText = (node._rawSource || (src ? src.textContent : "")).trim();
+    const dstText = (dst ? dst.textContent : "").trim();
+    return dstText && dstText !== "…" ? `${srcText}\n${dstText}` : srcText;
+  }
+
+  function copyLatestLine() {
+    let last = null;
+    state.lines.forEach((n) => { last = n; });
+    if (!last) {
+      toast("当前没有可复制的字幕", 1400);
+      return;
+    }
+    copyText(lineCopyPayload(last));
+  }
+
   function buildLineActions(node) {
     const bar = document.createElement("div");
     bar.className = "line-actions";
@@ -300,11 +335,7 @@
     };
 
     bar.appendChild(mkBtn("复制", "", () => {
-      const src = node.querySelector(".src");
-      const dst = node.querySelector(".dst");
-      const srcText = (node._rawSource || (src ? src.textContent : "")).trim();
-      const dstText = (dst ? dst.textContent : "").trim();
-      copyText(dstText && dstText !== "…" ? `${srcText}\n${dstText}` : srcText);
+      copyText(lineCopyPayload(node));
     }));
 
     bar.appendChild(mkBtn("翻译台", "", () => {
@@ -358,6 +389,8 @@
     node = document.createElement("div");
     node.className = "line";
     node._rawSource = msg.source || "";
+    node._lang = msg.lang || "";
+    node._asrMs = msg.asr_ms || 0;
     node.innerHTML = '<div class="src"></div><div class="dst pending">…</div>';
     node.querySelector(".src").textContent = msg.source;
     const tag = document.createElement("span");
@@ -369,6 +402,11 @@
       const wasOpen = node.classList.contains("actions-open");
       state.lines.forEach((n) => n.classList.remove("actions-open"));
       if (!wasOpen) node.classList.add("actions-open");
+    };
+    node.ondblclick = (ev) => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      node.classList.remove("actions-open");
+      copyText(lineCopyPayload(node));
     };
     if (state.displayMode === "translation") node.classList.add("hide-src");
     if (state.displayMode === "source") node.classList.add("hide-dst");
@@ -424,6 +462,12 @@
     }
   });
 
+  el.subs.onclick = (ev) => {
+    if (ev && ev.target === el.subs) {
+      state.lines.forEach((n) => n.classList.remove("actions-open"));
+    }
+  };
+
   el.latest.onclick = () => {
     state.atBottom = true;
     scrollToLatest();
@@ -447,12 +491,28 @@
 
     if (switching) {
       showBanner("模型切换中（约 20 秒）", false);
+      if (state.wsConnected) {
+        el.dot.className = "dot warn";
+        el.conn.textContent = "切换中";
+      }
     } else if (s.asr_state === "error") {
       showBanner("识别模型异常：" + (s.asr_error || "未知错误") + " · 点击当前模型可重试", true);
+      if (state.wsConnected) {
+        el.dot.className = "dot err";
+        el.conn.textContent = "引擎异常";
+      }
     } else if (s.device_warning) {
       showBanner(s.device_warning, false);
+      if (state.wsConnected) {
+        el.dot.className = "dot ok";
+        el.conn.textContent = "已连接";
+      }
     } else {
       hideBanner();
+      if (state.wsConnected) {
+        el.dot.className = "dot ok";
+        el.conn.textContent = "已连接";
+      }
     }
 
     renderModes(s);
@@ -575,25 +635,60 @@
     } catch (err) { toast("操作失败：" + err.message); }
   };
 
+  function snapshotLines() {
+    const snap = [];
+    state.lines.forEach((node, id) => {
+      const dst = node.querySelector(".dst");
+      const dstText = (dst ? dst.textContent : "").trim();
+      snap.push({
+        id,
+        source: node._rawSource || "",
+        translation: dstText === "…" ? "" : dstText,
+        lang: node._lang || "",
+        asr_ms: node._asrMs || 0,
+      });
+    });
+    return snap;
+  }
+
+  function restoreClearedLines() {
+    const snap = state.clearedSnapshot;
+    if (!snap || !snap.length) return;
+    state.clearedSnapshot = null;
+    snap.forEach((item) => {
+      addLine({ id: item.id, source: item.source, lang: item.lang, asr_ms: item.asr_ms });
+      if (item.translation) {
+        fillTranslation({ id: item.id, translation: item.translation });
+      }
+    });
+    toast("已恢复字幕", 1600);
+  }
+
   $("btn-clear").onclick = async () => {
+    const snap = snapshotLines();
     try {
       await api("/api/control", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ clear: true }),
       });
+      if (snap.length) {
+        state.clearedSnapshot = snap;
+        toast("已清屏", 5000, "撤销", restoreClearedLines);
+      }
     } catch (err) { toast("清屏失败：" + err.message); }
   };
 
-  $("btn-font-up").onclick = () => bumpFont(2);
-  $("btn-font-down").onclick = () => bumpFont(-2);
+  $("btn-font-up").onclick = () => bumpFont(2, true);
+  $("btn-font-down").onclick = () => bumpFont(-2, true);
 
-  function bumpFont(delta) {
+  function bumpFont(delta, announce) {
     const root = document.documentElement;
-    const cur = parseInt(getComputedStyle(root).getPropertyValue("--sub-size"), 10) || 19;
+    const cur = parseInt(getComputedStyle(root).getPropertyValue("--sub-size"), 10) || 20;
     const next = Math.max(13, Math.min(40, cur + delta));
     root.style.setProperty("--sub-size", next + "px");
     localStorage.setItem("livesub_font", String(next));
+    if (announce) toast(`字号 ${next}px`, 900);
   }
 
   el.preset.onchange = async () => {
@@ -629,6 +724,10 @@
 
   function updateCount() {
     el.srcCount.textContent = String(el.srcText.value.length);
+    if (el.srcText.style && el.srcText.scrollHeight > 92) {
+      el.srcText.style.height = "auto";
+      el.srcText.style.height = Math.min(260, el.srcText.scrollHeight) + "px";
+    }
   }
   el.srcText.addEventListener("input", updateCount);
   el.srcClear.onclick = () => { el.srcText.value = ""; updateCount(); el.srcText.focus(); };
@@ -670,9 +769,61 @@
     }
   });
 
-  el.copy.onclick = () => copyText(el.deskOut.textContent);
+  let copyFlashTimer = null;
+  el.copy.onclick = async () => {
+    const txt = (el.deskOut.textContent || "").trim();
+    if (!txt) return;
+    await copyText(txt);
+    el.copy.textContent = "已复制 ✓";
+    el.copy.classList.add("copied");
+    if (copyFlashTimer) clearTimeout(copyFlashTimer);
+    copyFlashTimer = setTimeout(() => {
+      el.copy.textContent = "复制";
+      el.copy.classList.remove("copied");
+    }, 1200);
+  };
 
   // ------------------------------------------------------- quick-add term
+
+  const TERM_STOP = new Set([
+    "the", "and", "for", "are", "but", "not", "you", "all", "can", "had", "her",
+    "was", "one", "our", "out", "has", "his", "how", "its", "may", "new", "now",
+    "see", "two", "way", "who", "did", "get", "let", "put", "say", "she", "too",
+    "use", "is", "to", "in", "of", "on", "at", "we", "it", "he", "be", "or",
+    "an", "as", "by", "do", "go", "if", "my", "no", "so", "up", "us", "this",
+    "that", "with", "have", "from", "they", "will", "what", "when", "need",
+  ]);
+
+  function extractTermTokens(text) {
+    const re = /[A-Za-z][A-Za-z0-9'-]{1,}|[\u30A0-\u30FFー]{2,}|[\u4E00-\u9FFF]{2,}/g;
+    const seen = new Set();
+    const out = [];
+    const matches = String(text || "").match(re) || [];
+    for (const raw of matches) {
+      const tok = raw.replace(/^[-']+|[-']+$/g, "");
+      if (tok.length < 2) continue;
+      const low = tok.toLowerCase();
+      if (TERM_STOP.has(low) || seen.has(low)) continue;
+      seen.add(low);
+      out.push(tok);
+      if (out.length >= 8) break;
+    }
+    return out;
+  }
+
+  function pickTermToken(word, toAlias) {
+    const existing = el.termSource.value.trim();
+    const wantAlias = toAlias || (!!existing && existing.toLowerCase() !== word.toLowerCase());
+    if (wantAlias) {
+      const cur = el.termAlias.value.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
+      if (!cur.some((a) => a.toLowerCase() === word.toLowerCase())) cur.push(word);
+      el.termAlias.value = cur.join(", ");
+      el.termAdv.open = true;
+    } else {
+      el.termSource.value = word;
+      try { el.termTarget.focus(); } catch (_) {}
+    }
+  }
 
   function openTermModal(sourceText, targetText) {
     const s = state.status || {};
@@ -688,10 +839,30 @@
     } else {
       el.termPreview.classList.add("hidden");
     }
+    el.termChips.innerHTML = "";
+    const tokens = extractTermTokens(sourceText);
+    if (tokens.length) {
+      const hint = document.createElement("div");
+      hint.className = "term-chips-hint";
+      hint.textContent = "轻点词块填入原文 · 再点或 Shift+点击填入错听别名";
+      el.termChips.appendChild(hint);
+      tokens.forEach((tok) => {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "term-chip";
+        chip.textContent = tok;
+        chip.onclick = (ev) => pickTermToken(tok, !!(ev && ev.shiftKey));
+        el.termChips.appendChild(chip);
+      });
+      el.termChips.classList.remove("hidden");
+    } else {
+      el.termChips.classList.add("hidden");
+    }
     el.termSource.value = "";
     el.termTarget.value = "";
     el.termAlias.value = "";
     el.termKeyword.value = "";
+    el.termAdv.open = false;
     el.termLint.classList.add("hidden");
     el.termModal.classList.remove("hidden");
     try { el.termSource.focus(); } catch (_) {}
@@ -944,11 +1115,35 @@
   el.btnZenExit.onclick = () => setZenMode(false);
 
   document.addEventListener("keydown", (ev) => {
-    if (!ev || ev.key !== "Escape") return;
-    if (!el.termModal.classList.contains("hidden")) {
-      el.termModal.classList.add("hidden");
-    } else if (state.zenMode) {
-      setZenMode(false);
+    if (!ev) return;
+    if (ev.key === "Escape") {
+      if (!el.termModal.classList.contains("hidden")) {
+        el.termModal.classList.add("hidden");
+      } else if (state.zenMode) {
+        setZenMode(false);
+      }
+      return;
+    }
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (!el.authModal.classList.contains("hidden") || !el.termModal.classList.contains("hidden")) return;
+    const tag = ev.target && ev.target.tagName ? String(ev.target.tagName).toUpperCase() : "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+    if (ev.key === " " || ev.code === "Space") {
+      if (ev.preventDefault) ev.preventDefault();
+      if (el.pause.onclick) el.pause.onclick();
+    } else if (ev.key === "f" || ev.key === "F") {
+      setZenMode(!state.zenMode);
+    } else if (ev.key === "+" || ev.key === "=") {
+      bumpFont(2, true);
+    } else if (ev.key === "-" || ev.key === "_") {
+      bumpFont(-2, true);
+    } else if (ev.key === "c" || ev.key === "C") {
+      copyLatestLine();
+    } else if (ev.key === "1" || ev.key === "2" || ev.key === "3") {
+      const idx = Number(ev.key) - 1;
+      const tab = document.querySelectorAll(".tab")[idx];
+      if (tab && tab.onclick) tab.onclick();
     }
   });
   // PWA 从后台回到前台时重新申请常亮
