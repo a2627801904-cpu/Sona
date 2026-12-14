@@ -68,7 +68,8 @@ namespace SonaInstaller
 
         private Grid _pageHost;
         private List<UIElement> _pages = new List<UIElement>();
-        private List<Border> _stepPills = new List<Border>();
+        private List<Border> _stepTabs = new List<Border>();
+        private List<TextBlock> _stepTabTexts = new List<TextBlock>();
         private int _currentPage = 0;
 
         // Page 1 (Welcome)
@@ -80,9 +81,17 @@ namespace SonaInstaller
         private TextBlock _preflightSummary;
         private CheckBox _chkVenv;
         private CheckBox _chkDownload;
-        private CheckBox _chkShortcut;
 
-        // Page 3 (Progress)
+        // Page 3 (Desktop Shortcut tab)
+        private TextBox _shortcutNameBox;
+        private TextBlock _shortcutPreviewLabel;
+        private TextBlock _shortcutPathPreview;
+        private TextBlock _shortcutFeedback;
+        private CheckBox _chkDesktopShortcut;
+        private CheckBox _chkStartMenuShortcut;
+        private Button _createShortcutNowBtn;
+
+        // Page 4 (Progress)
         private TextBlock _progHeadline;
         private TextBlock _progSubline;
         private Border _progFill;
@@ -217,25 +226,49 @@ namespace SonaInstaller
             });
             titleBar.Children.Add(titleLeft);
 
-            // Step indicator pills in top-center
+            // Labeled step tabs in top-center (欢迎 · 环境 · 快捷方式 · 安装 · 完成)
             var stepRow = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            for (int i = 0; i < 4; i++)
+            string[] tabTitles = new string[] { "欢迎", "环境", "快捷方式", "安装", "完成" };
+            for (int i = 0; i < tabTitles.Length; i++)
             {
-                var pill = new Border
+                int pageIdx = i;
+                var txt = new TextBlock
                 {
-                    Width = i == 0 ? 22 : 7,
-                    Height = 7,
-                    CornerRadius = new CornerRadius(3.5),
-                    Background = i == 0 ? Theme.Accent : Theme.Brush(255, 255, 255, 45),
-                    Margin = new Thickness(3, 0, 3, 0)
+                    Text = tabTitles[i],
+                    FontSize = 11.5,
+                    FontWeight = i == 0 ? FontWeights.SemiBold : FontWeights.Normal,
+                    Foreground = i == 0 ? Brushes.White : Theme.FgMuted,
+                    VerticalAlignment = VerticalAlignment.Center
                 };
-                _stepPills.Add(pill);
-                stepRow.Children.Add(pill);
+                var tab = new Border
+                {
+                    CornerRadius = new CornerRadius(11),
+                    Padding = new Thickness(10, 4, 10, 4),
+                    Background = i == 0 ? Theme.Accent : Brushes.Transparent,
+                    Margin = new Thickness(2, 0, 2, 0),
+                    Cursor = (i <= 2) ? Cursors.Hand : Cursors.Arrow,
+                    Child = txt
+                };
+                if (i <= 2)
+                {
+                    tab.MouseLeftButtonUp += delegate
+                    {
+                        if (!_isInstalling)
+                        {
+                            if (pageIdx == 1) RefreshPreflight();
+                            if (pageIdx == 2) UpdateShortcutPreview();
+                            ShowPage(pageIdx);
+                        }
+                    };
+                }
+                _stepTabs.Add(tab);
+                _stepTabTexts.Add(txt);
+                stepRow.Children.Add(tab);
             }
             titleBar.Children.Add(stepRow);
 
@@ -268,6 +301,7 @@ namespace SonaInstaller
             _pageHost = new Grid { Margin = new Thickness(28, 22, 28, 24) };
             _pages.Add(BuildWelcomePage());
             _pages.Add(BuildOptionsPage());
+            _pages.Add(BuildShortcutPage());
             _pages.Add(BuildProgressPage());
             _pages.Add(BuildFinishPage());
             foreach (var p in _pages)
@@ -603,14 +637,12 @@ namespace SonaInstaller
             });
             _chkVenv = MakeOptionCheck("配置 Python 虚拟环境并安装依赖", true);
             _chkDownload = MakeOptionCheck("自动补齐缺失的模型与引擎", true);
-            _chkShortcut = MakeOptionCheck("创建「声映 Sona」桌面快捷方式", true);
             optStack.Children.Add(_chkVenv);
             optStack.Children.Add(_chkDownload);
-            optStack.Children.Add(_chkShortcut);
 
             optStack.Children.Add(new TextBlock
             {
-                Text = "提示：已有 config.yaml 与本地模型会自动保留，不重复下载。",
+                Text = "提示：已有 config.yaml 与本地模型会自动保留，不重复下载。下一步可自定义桌面快捷方式。",
                 FontSize = 11.5,
                 Foreground = Theme.FgMuted,
                 TextWrapping = TextWrapping.Wrap,
@@ -630,6 +662,201 @@ namespace SonaInstaller
             var backBtn = MakeSecondaryButton("← 上一步");
             backBtn.HorizontalAlignment = HorizontalAlignment.Left;
             backBtn.Click += delegate { ShowPage(0); };
+            var nextShortcutBtn = MakePrimaryButton("下一步：快捷方式 →");
+            nextShortcutBtn.HorizontalAlignment = HorizontalAlignment.Right;
+            nextShortcutBtn.Click += delegate
+            {
+                UpdateShortcutPreview();
+                ShowPage(2);
+            };
+            footer.Children.Add(backBtn);
+            footer.Children.Add(nextShortcutBtn);
+            Grid.SetRow(footer, 2);
+            grid.Children.Add(footer);
+
+            return grid;
+        }
+
+        // ============================================================ Page 3: Desktop Shortcut Tab
+        private UIElement BuildShortcutPage()
+        {
+            var grid = new Grid();
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var header = new StackPanel { Margin = new Thickness(0, 0, 0, 14) };
+            header.Children.Add(new TextBlock
+            {
+                Text = "桌面快捷方式",
+                FontSize = 20,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Theme.FgPrimary
+            });
+            header.Children.Add(new TextBlock
+            {
+                Text = "设置桌面与开始菜单快捷入口，启动时自动静默运行、不弹出黑色控制台窗口。",
+                FontSize = 12.5,
+                Foreground = Theme.FgSecondary,
+                Margin = new Thickness(0, 4, 0, 0)
+            });
+            Grid.SetRow(header, 0);
+            grid.Children.Add(header);
+
+            var split = new Grid();
+            split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.95, GridUnitType.Star) });
+            split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
+            split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.35, GridUnitType.Star) });
+
+            // Left: live desktop icon preview card
+            var previewCard = new Border
+            {
+                Background = Theme.BgCard,
+                BorderBrush = Theme.BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(18, 22, 18, 18)
+            };
+            var previewStack = new StackPanel
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            previewStack.Children.Add(new TextBlock
+            {
+                Text = "桌面图标预览",
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Theme.FgMuted,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 0, 0, 18)
+            });
+            var iconStage = new Border
+            {
+                Background = Theme.BgInput,
+                BorderBrush = Theme.BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(16),
+                Padding = new Thickness(26, 20, 26, 16),
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            var iconInner = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+            iconInner.Children.Add(BuildMiniLogo(64));
+            _shortcutPreviewLabel = new TextBlock
+            {
+                Text = "声映 Sona",
+                FontSize = 13,
+                FontWeight = FontWeights.Medium,
+                Foreground = Theme.FgPrimary,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 10, 0, 0)
+            };
+            iconInner.Children.Add(_shortcutPreviewLabel);
+            iconStage.Child = iconInner;
+            previewStack.Children.Add(iconStage);
+
+            _shortcutPathPreview = new TextBlock
+            {
+                Text = "目标：桌面\\声映 Sona.lnk",
+                FontSize = 11.5,
+                FontFamily = Theme.MonoFont,
+                Foreground = Theme.FgMuted,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                TextAlignment = TextAlignment.Center,
+                Margin = new Thickness(0, 14, 0, 0)
+            };
+            previewStack.Children.Add(_shortcutPathPreview);
+            previewCard.Child = previewStack;
+            Grid.SetColumn(previewCard, 0);
+            split.Children.Add(previewCard);
+
+            // Right: shortcut settings card
+            var optCard = new Border
+            {
+                Background = Theme.BgCard,
+                BorderBrush = Theme.BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(16, 14, 16, 14)
+            };
+            var optStack = new StackPanel();
+            optStack.Children.Add(new TextBlock
+            {
+                Text = "快捷方式设置",
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Theme.FgMuted,
+                Margin = new Thickness(0, 0, 0, 12)
+            });
+
+            _chkDesktopShortcut = MakeOptionCheck("创建桌面快捷方式（推荐）", true);
+            _chkStartMenuShortcut = MakeOptionCheck("同时添加到 Windows 开始菜单", false);
+            _chkDesktopShortcut.Checked += delegate { UpdateShortcutPreview(); };
+            _chkDesktopShortcut.Unchecked += delegate { UpdateShortcutPreview(); };
+            _chkStartMenuShortcut.Checked += delegate { UpdateShortcutPreview(); };
+            _chkStartMenuShortcut.Unchecked += delegate { UpdateShortcutPreview(); };
+            optStack.Children.Add(_chkDesktopShortcut);
+            optStack.Children.Add(_chkStartMenuShortcut);
+
+            optStack.Children.Add(new TextBlock
+            {
+                Text = "快捷方式名称",
+                FontSize = 12,
+                Foreground = Theme.FgSecondary,
+                Margin = new Thickness(0, 6, 0, 6)
+            });
+            _shortcutNameBox = new TextBox
+            {
+                Text = "声映 Sona",
+                Background = Brushes.Transparent,
+                Foreground = Theme.FgPrimary,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(10, 7, 10, 7),
+                FontSize = 13,
+                VerticalContentAlignment = VerticalAlignment.Center
+            };
+            _shortcutNameBox.TextChanged += delegate { UpdateShortcutPreview(); };
+            var nameWrap = new Border
+            {
+                Background = Theme.BgInput,
+                BorderBrush = Theme.BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(9),
+                Margin = new Thickness(0, 0, 0, 14),
+                Child = _shortcutNameBox
+            };
+            optStack.Children.Add(nameWrap);
+
+            var quickRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            _createShortcutNowBtn = MakeSecondaryButton("立即生成快捷方式");
+            _createShortcutNowBtn.Click += delegate { CreateShortcutsStandalone(); };
+            quickRow.Children.Add(_createShortcutNowBtn);
+            optStack.Children.Add(quickRow);
+
+            _shortcutFeedback = new TextBlock
+            {
+                Text = "已安装过环境时，可直接点上方按钮立即创建或更新快捷方式。",
+                FontSize = 11.5,
+                Foreground = Theme.FgMuted,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 10, 0, 0),
+                LineHeight = 17
+            };
+            optStack.Children.Add(_shortcutFeedback);
+
+            optCard.Child = optStack;
+            Grid.SetColumn(optCard, 2);
+            split.Children.Add(optCard);
+
+            Grid.SetRow(split, 1);
+            grid.Children.Add(split);
+
+            // Footer
+            var footer = new Grid { Margin = new Thickness(0, 16, 0, 0) };
+            var backBtn = MakeSecondaryButton("← 上一步");
+            backBtn.HorizontalAlignment = HorizontalAlignment.Left;
+            backBtn.Click += delegate { ShowPage(1); };
             var installBtn = MakePrimaryButton("立即安装");
             installBtn.HorizontalAlignment = HorizontalAlignment.Right;
             installBtn.Click += delegate { StartInstallation(); };
@@ -639,6 +866,125 @@ namespace SonaInstaller
             grid.Children.Add(footer);
 
             return grid;
+        }
+
+        private string GetCleanShortcutName()
+        {
+            string raw = (_shortcutNameBox != null) ? _shortcutNameBox.Text.Trim() : "声映 Sona";
+            if (string.IsNullOrWhiteSpace(raw)) raw = "声映 Sona";
+            foreach (char bad in System.IO.Path.GetInvalidFileNameChars())
+            {
+                raw = raw.Replace(bad.ToString(), "");
+            }
+            if (raw.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+            {
+                raw = raw.Substring(0, raw.Length - 4).Trim();
+            }
+            return string.IsNullOrWhiteSpace(raw) ? "声映 Sona" : raw;
+        }
+
+        private void UpdateShortcutPreview()
+        {
+            if (_shortcutPreviewLabel == null || _shortcutPathPreview == null) return;
+            string name = GetCleanShortcutName();
+            _shortcutPreviewLabel.Text = name;
+            bool desk = _chkDesktopShortcut != null && _chkDesktopShortcut.IsChecked == true;
+            bool menu = _chkStartMenuShortcut != null && _chkStartMenuShortcut.IsChecked == true;
+            if (desk && menu)
+                _shortcutPathPreview.Text = string.Format("目标：桌面 与 开始菜单\\{0}.lnk", name);
+            else if (desk)
+                _shortcutPathPreview.Text = string.Format("目标：桌面\\{0}.lnk", name);
+            else if (menu)
+                _shortcutPathPreview.Text = string.Format("目标：开始菜单\\{0}.lnk", name);
+            else
+                _shortcutPathPreview.Text = "未勾选任何快捷方式（将跳过创建）";
+        }
+
+        private async void CreateShortcutsStandalone()
+        {
+            bool desk = _chkDesktopShortcut.IsChecked == true;
+            bool menu = _chkStartMenuShortcut.IsChecked == true;
+            if (!desk && !menu)
+            {
+                _shortcutFeedback.Foreground = Theme.Warn;
+                _shortcutFeedback.Text = "请先勾选至少一个快捷方式位置（桌面或开始菜单）。";
+                return;
+            }
+            string root = _dirBox.Text.Trim();
+            string name = GetCleanShortcutName();
+            _createShortcutNowBtn.IsEnabled = false;
+            _shortcutFeedback.Foreground = Theme.FgSecondary;
+            _shortcutFeedback.Text = "正在生成快捷方式…";
+
+            string result = await Task.Run(delegate
+            {
+                return RunCreateShortcutScript(root, name, desk, menu);
+            });
+
+            _createShortcutNowBtn.IsEnabled = true;
+            if (result.StartsWith("OK:"))
+            {
+                _shortcutFeedback.Foreground = Theme.Ok;
+                _shortcutFeedback.Text = "✓ " + result.Substring(3);
+            }
+            else
+            {
+                _shortcutFeedback.Foreground = Theme.Warn;
+                _shortcutFeedback.Text = result;
+            }
+        }
+
+        private string RunCreateShortcutScript(string root, string shortcutName, bool desktop, bool startMenu)
+        {
+            if (!desktop && !startMenu) return "SKIP";
+            string pyExe = System.IO.Path.Combine(root, ".venv", "Scripts", "python.exe");
+            string scScript = System.IO.Path.Combine(root, "scripts", "create_shortcut.py");
+            if (!File.Exists(pyExe))
+            {
+                return "尚未创建 .venv 虚拟环境，请先点击右下角「立即安装」。";
+            }
+            if (!File.Exists(scScript))
+            {
+                return "未找到 scripts\\create_shortcut.py。";
+            }
+            var args = new List<string>();
+            args.Add("\"" + scScript + "\"");
+            args.Add("--name");
+            args.Add("\"" + shortcutName + ".lnk\"");
+            if (!desktop) args.Add("--no-desktop");
+            if (startMenu) args.Add("--start-menu");
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = pyExe,
+                    Arguments = string.Join(" ", args.ToArray()),
+                    WorkingDirectory = root,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    StandardOutputEncoding = Encoding.UTF8,
+                    StandardErrorEncoding = Encoding.UTF8
+                };
+                using (var proc = Process.Start(psi))
+                {
+                    if (proc == null) return "无法启动快捷方式生成脚本。";
+                    string stdout = proc.StandardOutput.ReadToEnd();
+                    string stderr = proc.StandardError.ReadToEnd();
+                    proc.WaitForExit(10000);
+                    if (proc.ExitCode == 0)
+                    {
+                        string where = (desktop && startMenu) ? "桌面与开始菜单" : (desktop ? "桌面" : "开始菜单");
+                        return string.Format("OK:已创建「{0}」快捷方式到{1}", shortcutName, where);
+                    }
+                    return "创建失败：" + (string.IsNullOrWhiteSpace(stderr) ? stdout : stderr).Trim();
+                }
+            }
+            catch (Exception ex)
+            {
+                return "创建异常：" + ex.Message;
+            }
         }
 
         private CheckBox MakeOptionCheck(string text, bool isChecked)
@@ -1083,8 +1429,24 @@ namespace SonaInstaller
             for (int i = 0; i < _pages.Count; i++)
             {
                 _pages[i].Visibility = (i == index) ? Visibility.Visible : Visibility.Collapsed;
-                _stepPills[i].Width = (i == index) ? 22 : 7;
-                _stepPills[i].Background = (i <= index) ? Theme.Accent : Theme.Brush(255, 255, 255, 42);
+                if (i == index)
+                {
+                    _stepTabs[i].Background = Theme.Accent;
+                    _stepTabTexts[i].Foreground = Brushes.White;
+                    _stepTabTexts[i].FontWeight = FontWeights.SemiBold;
+                }
+                else if (i < index)
+                {
+                    _stepTabs[i].Background = Theme.Brush(255, 255, 255, 16);
+                    _stepTabTexts[i].Foreground = Theme.FgSecondary;
+                    _stepTabTexts[i].FontWeight = FontWeights.Normal;
+                }
+                else
+                {
+                    _stepTabs[i].Background = Brushes.Transparent;
+                    _stepTabTexts[i].Foreground = Theme.FgMuted;
+                    _stepTabTexts[i].FontWeight = FontWeights.Normal;
+                }
             }
             var fade = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(160));
             _pages[index].BeginAnimation(UIElement.OpacityProperty, fade);
@@ -1295,14 +1657,16 @@ namespace SonaInstaller
             _progHeadline.Text = "正在配置 声映 Sona…";
             _progSubline.Text = "正在启动安装向导任务…";
             _cancelInstallBtn.IsEnabled = true;
-            ShowPage(2);
+            ShowPage(3);
             SetProgressFraction(0.08);
 
             string root = _dirBox.Text.Trim();
             string scriptPath = System.IO.Path.Combine(root, "install.ps1");
             bool doVenv = _chkVenv.IsChecked == true;
             bool doDownload = _chkDownload.IsChecked == true;
-            bool doShortcut = _chkShortcut.IsChecked == true;
+            bool doDesktopShortcut = _chkDesktopShortcut.IsChecked == true;
+            bool doStartMenuShortcut = _chkStartMenuShortcut.IsChecked == true;
+            string shortcutName = GetCleanShortcutName();
 
             if (!File.Exists(scriptPath))
             {
@@ -1354,35 +1718,12 @@ namespace SonaInstaller
                     int code = proc.ExitCode;
                     _runningProc = null;
 
-                    // Create desktop shortcut if requested & venv python exists
-                    if ((code == 0 || code == 2) && doShortcut)
+                    // Create shortcuts according to Desktop Shortcut tab options
+                    if ((code == 0 || code == 2) && (doDesktopShortcut || doStartMenuShortcut))
                     {
-                        string pyExe = System.IO.Path.Combine(root, ".venv", "Scripts", "python.exe");
-                        string scScript = System.IO.Path.Combine(root, "scripts", "create_shortcut.py");
-                        if (File.Exists(pyExe) && File.Exists(scScript))
-                        {
-                            AppendLog("正在创建「声映 Sona」桌面快捷方式…");
-                            var scPsi = new ProcessStartInfo
-                            {
-                                FileName = pyExe,
-                                Arguments = "\"" + scScript + "\"",
-                                WorkingDirectory = root,
-                                UseShellExecute = false,
-                                CreateNoWindow = true,
-                                RedirectStandardOutput = true,
-                                RedirectStandardError = true,
-                                StandardOutputEncoding = Encoding.UTF8
-                            };
-                            using (var scProc = Process.Start(scPsi))
-                            {
-                                if (scProc != null)
-                                {
-                                    string scOut = scProc.StandardOutput.ReadToEnd();
-                                    scProc.WaitForExit(10000);
-                                    if (!string.IsNullOrWhiteSpace(scOut)) AppendLog("  " + scOut.Trim());
-                                }
-                            }
-                        }
+                        AppendLog(string.Format("正在创建「{0}」快捷方式…", shortcutName));
+                        string scRes = RunCreateShortcutScript(root, shortcutName, doDesktopShortcut, doStartMenuShortcut);
+                        AppendLog("  " + scRes);
                     }
                     return code;
                 }
@@ -1459,7 +1800,7 @@ namespace SonaInstaller
                 AddTipLine("也可在终端手动运行 install.ps1 查看完整输出。");
             }
 
-            ShowPage(3);
+            ShowPage(4);
         }
 
         private void AddTipLine(string text)
@@ -1490,7 +1831,7 @@ namespace SonaInstaller
                 try { _runningProc.Kill(); } catch { }
             }
             _isInstalling = false;
-            ShowPage(1);
+            ShowPage(2);
         }
 
         private void CompleteAndExit()
@@ -1543,6 +1884,11 @@ namespace SonaInstaller
                 ShowPage(1);
                 await Task.Delay(260);
                 CapturePng(System.IO.Path.Combine(logDir, "installer_step2_options.png"));
+
+                UpdateShortcutPreview();
+                ShowPage(2);
+                await Task.Delay(260);
+                CapturePng(System.IO.Path.Combine(logDir, "installer_step3_shortcut.png"));
 
                 ShowFinishState(0, _installDir);
                 await Task.Delay(260);

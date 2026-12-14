@@ -34,22 +34,26 @@ link.Save
 """
 
 
-def desktop_dir() -> Path:
+def _special_folder(csidl: int) -> Path:
     if sys.platform != "win32":
         raise SystemExit("shortcut creation is Windows-only")
     import ctypes
 
-    CSIDL_DESKTOP = 0x0000
     buffer = ctypes.create_unicode_buffer(260)
-    ctypes.windll.shell32.SHGetFolderPathW(0, CSIDL_DESKTOP, 0, 0, buffer)
+    ctypes.windll.shell32.SHGetFolderPathW(0, csidl, 0, 0, buffer)
     return Path(buffer.value)
 
 
-def create(target: Path, name: str = "声映 Sona.lnk") -> Path:
-    if not target.exists():
-        raise SystemExit(f"pythonw not found: {target} (run install.bat first)")
+def desktop_dir() -> Path:
+    return _special_folder(0x0000)  # CSIDL_DESKTOP
+
+
+def start_menu_dir() -> Path:
+    return _special_folder(0x0002)  # CSIDL_PROGRAMS
+
+
+def _write_shortcut(shortcut: Path, target: Path) -> Path:
     icon = DEFAULT_ICON if DEFAULT_ICON.exists() else target
-    shortcut = desktop_dir() / name
     script = VBS_TEMPLATE % (
         str(shortcut),
         str(target),
@@ -75,13 +79,30 @@ def create(target: Path, name: str = "声映 Sona.lnk") -> Path:
     return shortcut
 
 
+def create(target: Path, name: str = "声映 Sona.lnk", directory: Path | None = None) -> Path:
+    if not target.exists():
+        raise SystemExit(f"pythonw not found: {target} (run install.bat first)")
+    if not name.lower().endswith(".lnk"):
+        name += ".lnk"
+    dest_dir = directory or desktop_dir()
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    return _write_shortcut(dest_dir / name, target)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", type=Path, default=DEFAULT_PYTHONW)
     parser.add_argument("--name", default="声映 Sona.lnk")
+    parser.add_argument("--no-desktop", action="store_true", help="skip Desktop shortcut")
+    parser.add_argument("--start-menu", action="store_true", help="also create Start Menu shortcut")
     args = parser.parse_args()
-    shortcut = create(args.target, args.name)
-    print(f"[shortcut] OK  {shortcut}  ->  {args.target} -m app.main")
+    created: list[Path] = []
+    if not args.no_desktop:
+        created.append(create(args.target, args.name, desktop_dir()))
+    if args.start_menu:
+        created.append(create(args.target, args.name, start_menu_dir()))
+    for sc in created:
+        print(f"[shortcut] OK  {sc}  ->  {args.target} -m app.main")
     return 0
 
 
