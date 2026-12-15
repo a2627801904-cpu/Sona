@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
+using System.Net;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -63,10 +65,15 @@ namespace SonaInstaller
 
     public class InstallerWindow : Window
     {
+        private const string SourceZipUrl = "https://github.com/a2627801904-cpu/Sona/archive/refs/heads/main.zip";
+
         private readonly string _sourceDir;
         private readonly string _installDir;
         private readonly bool _selfTestMode;
         private readonly bool _autoInstallMode;
+        private readonly bool _isStandalone;
+        private readonly bool _forceSkipDownload;
+        private readonly bool _forceNoShortcut;
 
         private Grid _pageHost;
         private List<UIElement> _pages = new List<UIElement>();
@@ -121,12 +128,21 @@ namespace SonaInstaller
         private bool _isInstalling;
         private int _lastExitCode = -1;
 
-        public InstallerWindow(string sourceDir, string targetDir, bool selfTest, bool autoInstall)
+        public InstallerWindow(
+            string sourceDir,
+            string targetDir,
+            bool selfTest,
+            bool autoInstall,
+            bool forceSkipDownload,
+            bool forceNoShortcut)
         {
             _sourceDir = sourceDir;
             _installDir = targetDir;
             _selfTestMode = selfTest;
             _autoInstallMode = autoInstall;
+            _isStandalone = !IsLocalSourceReady(sourceDir);
+            _forceSkipDownload = forceSkipDownload;
+            _forceNoShortcut = forceNoShortcut;
 
             Title = "声映 Sona 安装向导";
             Width = 740;
@@ -144,6 +160,16 @@ namespace SonaInstaller
             TryLoadWindowIcon();
             Content = BuildRootChrome();
 
+            if (_forceSkipDownload && _chkDownload != null)
+            {
+                _chkDownload.IsChecked = false;
+            }
+            if (_forceNoShortcut)
+            {
+                if (_chkDesktopShortcut != null) _chkDesktopShortcut.IsChecked = false;
+                if (_chkStartMenuShortcut != null) _chkStartMenuShortcut.IsChecked = false;
+            }
+
             RefreshPreflight();
             ShowPage(0);
 
@@ -157,6 +183,12 @@ namespace SonaInstaller
             }
         }
 
+        private static bool IsLocalSourceReady(string dir)
+        {
+            return File.Exists(System.IO.Path.Combine(dir, "install.ps1"))
+                && File.Exists(System.IO.Path.Combine(dir, "app", "main.py"));
+        }
+
         private void TryLoadWindowIcon()
         {
             try
@@ -165,6 +197,18 @@ namespace SonaInstaller
                 if (File.Exists(ico))
                 {
                     Icon = BitmapFrame.Create(new Uri(ico, UriKind.Absolute));
+                    return;
+                }
+                string exePath = Process.GetCurrentProcess().MainModule.FileName;
+                using (var sysIcon = System.Drawing.Icon.ExtractAssociatedIcon(exePath))
+                {
+                    if (sysIcon != null)
+                    {
+                        Icon = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(
+                            sysIcon.Handle,
+                            Int32Rect.Empty,
+                            BitmapSizeOptions.FromEmptyOptions());
+                    }
                 }
             }
             catch { }
@@ -1483,14 +1527,14 @@ namespace SonaInstaller
         private List<AssetStatus> ScanAssets(string root)
         {
             var list = new List<AssetStatus>();
-            bool canCopyFromSource = !PathsEqual(root, _sourceDir) && Directory.Exists(_sourceDir);
+            bool canCopyFromSource = !_isStandalone && !PathsEqual(root, _sourceDir) && Directory.Exists(_sourceDir);
 
             bool venvOk = File.Exists(System.IO.Path.Combine(root, ".venv", "Scripts", "python.exe"));
             list.Add(new AssetStatus
             {
                 Name = "Python 独立环境 (.venv)",
                 Ready = venvOk,
-                Detail = venvOk ? "已就绪" : "待创建",
+                Detail = venvOk ? "已就绪" : "自动配置",
                 RelativePath = ".venv\\"
             });
 
@@ -1511,9 +1555,9 @@ namespace SonaInstaller
             {
                 Name = "speech.cpp 听写引擎",
                 Ready = speechOk,
-                Detail = speechOk ? "已就位" : (speechSrc ? "将从安装包复制" : "将尝试自动下载"),
+                Detail = speechOk ? "已就位" : (speechSrc ? "将从安装包复制" : "将自动下载"),
                 RelativePath = "vendor\\speech.cpp\\v0.15.0\\speech.exe",
-                DownloadUrl = "https://github.com/speech-cpp/speech.cpp/releases/tag/v0.15.0"
+                DownloadUrl = "https://github.com/nyosegawa/speech.cpp/releases/tag/v0.15.0"
             });
 
             string speechDir = System.IO.Path.Combine(root, "models", "speech.cpp");
@@ -1525,7 +1569,7 @@ namespace SonaInstaller
             {
                 Name = "语音识别模型 (日语 / 英语混说)",
                 Ready = haasOk && cohereOk,
-                Detail = (haasOk && cohereOk) ? "2/2 已就位" : (srcModelsOk ? "将从安装包复制" : string.Format("{0}/2 就位", (haasOk ? 1 : 0) + (cohereOk ? 1 : 0))),
+                Detail = (haasOk && cohereOk) ? "2/2 已就位" : (srcModelsOk ? "将从安装包复制" : string.Format("{0}/2 就位（自动拉取）", (haasOk ? 1 : 0) + (cohereOk ? 1 : 0))),
                 RelativePath = "models\\speech.cpp\\",
                 DownloadUrl = "https://huggingface.co/sakasegawa"
             });
@@ -1536,9 +1580,9 @@ namespace SonaInstaller
             {
                 Name = "llama.cpp 翻译引擎",
                 Ready = llamaOk,
-                Detail = llamaOk ? "已就位" : (llamaSrc ? "将从安装包复制" : "需放入 vendor\\"),
+                Detail = llamaOk ? "已就位" : (llamaSrc ? "将从安装包复制" : "将自动下载"),
                 RelativePath = "vendor\\llama.cpp\\b13101\\llama-server.exe",
-                DownloadUrl = "https://github.com/ggml-org/llama.cpp/releases"
+                DownloadUrl = "https://github.com/ggml-org/llama.cpp/releases/tag/b13101"
             });
 
             bool mtOk = File.Exists(System.IO.Path.Combine(root, "models", "Hy-MT3-1.8B-Q8_0.gguf"));
@@ -1547,15 +1591,20 @@ namespace SonaInstaller
             {
                 Name = "Hy-MT3-1.8B 翻译权重",
                 Ready = mtOk,
-                Detail = mtOk ? "已就位" : (mtSrc ? "将从安装包复制" : "需放入 models\\"),
+                Detail = mtOk ? "已就位" : (mtSrc ? "将从安装包复制" : "将自动下载 (~1.9 GB)"),
                 RelativePath = "models\\Hy-MT3-1.8B-Q8_0.gguf",
-                DownloadUrl = "https://huggingface.co/tencent"
+                DownloadUrl = "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF"
             });
 
             return list;
         }
 
         private void CopyTreeFiltered(string srcDir, string dstDir, bool skipZip)
+        {
+            CopyTreeFiltered(srcDir, dstDir, skipZip, false);
+        }
+
+        private void CopyTreeFiltered(string srcDir, string dstDir, bool skipZip, bool preserveUserConfig)
         {
             if (!Directory.Exists(srcDir)) return;
             Directory.CreateDirectory(dstDir);
@@ -1569,6 +1618,12 @@ namespace SonaInstaller
                 if (skipZip && name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                     continue;
                 string dstFile = System.IO.Path.Combine(dstDir, name);
+                if (preserveUserConfig && File.Exists(dstFile) &&
+                    (string.Equals(name, "config.yaml", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(name, "ui_state.json", StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
                 bool needCopy = true;
                 if (File.Exists(dstFile))
                 {
@@ -1588,7 +1643,91 @@ namespace SonaInstaller
                 if (string.Equals(subName, "__pycache__", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(subName, ".pytest_cache", StringComparison.OrdinalIgnoreCase))
                     continue;
-                CopyTreeFiltered(sub, System.IO.Path.Combine(dstDir, subName), skipZip);
+                CopyTreeFiltered(sub, System.IO.Path.Combine(dstDir, subName), skipZip, preserveUserConfig);
+            }
+        }
+
+        private void DownloadSourceFromGitHub(string targetDir)
+        {
+            Directory.CreateDirectory(targetDir);
+            string tmpRoot = System.IO.Path.Combine(
+                System.IO.Path.GetTempPath(),
+                "sona_src_" + Guid.NewGuid().ToString("N"));
+            string zipPath = tmpRoot + ".zip";
+            try
+            {
+                ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls12;
+                AppendLog("正在从 GitHub 下载 声映 Sona 最新源码包…");
+                using (var wc = new WebClient())
+                {
+                    wc.Headers.Add("User-Agent", "Sona-Installer/1.0");
+                    wc.DownloadFile(SourceZipUrl, zipPath);
+                }
+                AppendLog("正在解压源码并部署到: " + targetDir);
+                Directory.CreateDirectory(tmpRoot);
+                ZipFile.ExtractToDirectory(zipPath, tmpRoot);
+                string[] dirs = Directory.GetDirectories(tmpRoot);
+                string contentRoot = (dirs.Length == 1) ? dirs[0] : tmpRoot;
+                CopyTreeFiltered(contentRoot, targetDir, false, true);
+                AppendLog("  [OK]   源码下载与部署完成");
+            }
+            finally
+            {
+                try { if (File.Exists(zipPath)) File.Delete(zipPath); } catch { }
+                try { if (Directory.Exists(tmpRoot)) Directory.Delete(tmpRoot, true); } catch { }
+            }
+        }
+
+        private void CompileSonaLauncherIfNeeded(string targetDir)
+        {
+            string sonaExe = System.IO.Path.Combine(targetDir, "sona.exe");
+            if (File.Exists(sonaExe)) return;
+            string launcherCs = System.IO.Path.Combine(targetDir, "installer", "SonaLauncher.cs");
+            string csc = @"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe";
+            if (!File.Exists(launcherCs) || !File.Exists(csc)) return;
+
+            AppendLog("正在构建原生 GUI 启动器 sona.exe…");
+            var cscArgs = new List<string>();
+            cscArgs.Add("/nologo");
+            cscArgs.Add("/optimize+");
+            cscArgs.Add("/target:winexe");
+            cscArgs.Add("/utf8output");
+            cscArgs.Add("\"/out:" + sonaExe + "\"");
+            cscArgs.Add("/r:System.Windows.Forms.dll");
+            string ico = System.IO.Path.Combine(targetDir, "assets", "app_icon.ico");
+            if (File.Exists(ico)) cscArgs.Add("\"/win32icon:" + ico + "\"");
+            string manifest = System.IO.Path.Combine(targetDir, "installer", "app.manifest");
+            if (File.Exists(manifest)) cscArgs.Add("\"/win32manifest:" + manifest + "\"");
+            cscArgs.Add("\"" + launcherCs + "\"");
+
+            var psi = new ProcessStartInfo
+            {
+                FileName = csc,
+                Arguments = string.Join(" ", cscArgs.ToArray()),
+                WorkingDirectory = targetDir,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8
+            };
+            using (var proc = Process.Start(psi))
+            {
+                if (proc != null)
+                {
+                    string outText = proc.StandardOutput.ReadToEnd();
+                    string errText = proc.StandardError.ReadToEnd();
+                    proc.WaitForExit(30000);
+                    if (proc.ExitCode == 0 && File.Exists(sonaExe))
+                    {
+                        AppendLog("  [OK]   sona.exe 构建完成");
+                    }
+                    else
+                    {
+                        AppendLog("  [提示] sona.exe 构建未成功，将使用无窗口脚本回退: " + (string.IsNullOrWhiteSpace(errText) ? outText : errText).Trim());
+                    }
+                }
             }
         }
 
@@ -1599,7 +1738,7 @@ namespace SonaInstaller
             {
                 "pyproject.toml", "config.example.yaml", ".env.example",
                 "install.bat", "install.ps1", "start.bat", "start_headless.bat",
-                "sona.exe", "README.md"
+                "sona.exe", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md"
             };
             AppendLog("正在部署程序源码与脚本到: " + targetDir);
             foreach (string f in rootFiles)
@@ -1610,7 +1749,7 @@ namespace SonaInstaller
                     File.Copy(src, System.IO.Path.Combine(targetDir, f), true);
                 }
             }
-            string[] codeDirs = new string[] { "app", "assets", "presets", "scripts" };
+            string[] codeDirs = new string[] { "app", "assets", "presets", "scripts", "installer" };
             foreach (string d in codeDirs)
             {
                 string src = System.IO.Path.Combine(_sourceDir, d);
@@ -1782,7 +1921,7 @@ namespace SonaInstaller
                 ShowFinishState(1, root);
                 return;
             }
-            if (IsSubPath(root, _sourceDir))
+            if (!_isStandalone && IsSubPath(root, _sourceDir))
             {
                 AppendLog("[失败] 目标目录不能位于源码目录内部，请选择独立目录（如 E:\\Sona）。");
                 _isInstalling = false;
@@ -1801,14 +1940,28 @@ namespace SonaInstaller
             {
                 try
                 {
-                    if (needDeploy)
+                    if (_isStandalone)
                     {
                         Dispatcher.BeginInvoke(new Action(delegate
                         {
-                            _progSubline.Text = "正在部署程序文件与本地资产到目标目录…";
+                            _progSubline.Text = "正在从 GitHub 下载程序源码并构建启动器…";
                             SetProgressFraction(0.14);
                         }));
-                        DeployProjectFiles(root);
+                        DownloadSourceFromGitHub(root);
+                        CompileSonaLauncherIfNeeded(root);
+                    }
+                    else
+                    {
+                        if (needDeploy)
+                        {
+                            Dispatcher.BeginInvoke(new Action(delegate
+                            {
+                                _progSubline.Text = "正在部署程序文件与本地资产到目标目录…";
+                                SetProgressFraction(0.14);
+                            }));
+                            DeployProjectFiles(root);
+                        }
+                        CompileSonaLauncherIfNeeded(root);
                     }
 
                     string scriptPath = System.IO.Path.Combine(root, "install.ps1");
@@ -2107,6 +2260,8 @@ namespace SonaInstaller
         {
             bool selfTest = false;
             bool autoInstall = false;
+            bool forceSkipDownload = false;
+            bool forceNoShortcut = false;
             string dirOverride = null;
             for (int i = 0; i < args.Length; i++)
             {
@@ -2118,6 +2273,14 @@ namespace SonaInstaller
                 {
                     autoInstall = true;
                 }
+                else if (string.Equals(args[i], "--skip-download", StringComparison.OrdinalIgnoreCase))
+                {
+                    forceSkipDownload = true;
+                }
+                else if (string.Equals(args[i], "--no-shortcut", StringComparison.OrdinalIgnoreCase))
+                {
+                    forceNoShortcut = true;
+                }
                 else if (string.Equals(args[i], "--dir", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
                 {
                     dirOverride = args[++i];
@@ -2125,9 +2288,22 @@ namespace SonaInstaller
             }
 
             string sourceDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
-            string targetDir = dirOverride ?? sourceDir;
+            bool hasLocalSource = File.Exists(System.IO.Path.Combine(sourceDir, "install.ps1"))
+                && File.Exists(System.IO.Path.Combine(sourceDir, "app", "main.py"));
+            string defaultDir = hasLocalSource
+                ? sourceDir
+                : System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "Sona");
+            string targetDir = dirOverride ?? defaultDir;
             var app = new Application();
-            var win = new InstallerWindow(sourceDir, targetDir, selfTest, autoInstall);
+            var win = new InstallerWindow(
+                sourceDir,
+                targetDir,
+                selfTest,
+                autoInstall,
+                forceSkipDownload,
+                forceNoShortcut);
             app.Run(win);
             return Environment.ExitCode;
         }

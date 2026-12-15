@@ -6,14 +6,6 @@
 
 ---
 
-## 界面预览
-
-> 截图占位：桌面影院级双语字幕浮窗 / 控制中心 / 手机副屏 PWA（影院沉浸模式）
->
-> `docs/screenshots/desktop-hud.png` · `docs/screenshots/web-pwa.png`
-
----
-
 ## 核心特性
 
 - **极低延迟流式听译**：Silero VAD 双轨切句 + `speech.cpp`（Vulkan）+ `Hy-MT3-1.8B`（CUDA），说话中约 300ms 出现草稿预览、400ms 同步草稿译文，停顿后平滑落定。
@@ -45,12 +37,15 @@
 
 ```text
 .
-├── install.exe              # 现代化图形安装向导（由 scripts/build_installer.py 生成，~100 KB）
+├── install.exe              # 独立图形安装器（可单独从 Releases 下载，自动拉取源码、环境与全部模型）
+├── sona.exe                 # 原生 GUI 无黑框启动器（由安装器自动编译生成）
 ├── install.bat              # 命令行一键安装入口（底层调用 install.ps1）
-├── install.ps1              # PowerShell 安装向导（支持 -CheckOnly / -SkipDownload）
-├── start.bat                # 启动桌面字幕浮窗（无黑框窗口）
+├── install.ps1              # PowerShell 全自动安装向导（支持 -CheckOnly / -SkipDownload）
+├── start.bat                # 启动桌面字幕浮窗（优先无黑框启动）
 ├── start_headless.bat       # 纯后台模式（仅引擎 + Web 副屏服务）
-├── installer/               # 图形安装向导原生 WPF 源码（SonaInstaller.cs）
+├── installer/               # 原生 WPF 安装器与启动器源码（SonaInstaller.cs / SonaLauncher.cs）
+├── LICENSE                  # 本项目开源协议（MIT License）
+├── THIRD_PARTY_NOTICES.md   # 上游模型、推理引擎与依赖开源合规声明
 ├── config.example.yaml      # 配置模板（安装时自动生成本地 config.yaml）
 ├── presets/                 # 场景词库（YAML，可随界面热编辑）
 ├── models/                  # 本地模型权重目录（不进 Git）
@@ -68,45 +63,51 @@
 
 ---
 
-## 快速开始（一键安装）
+## 快速开始（单文件一键安装 · 推荐）
 
-### 1. 克隆仓库并运行图形安装向导
+### 方式一：直接下载 `install.exe` 全自动安装（无需预装 Python / Git）
+
+1. 前往 [GitHub Releases](https://github.com/a2627801904-cpu/Sona/releases) 下载最新版 **`install.exe`**（直链：[最新版 install.exe](https://github.com/a2627801904-cpu/Sona/releases/latest/download/install.exe)）。
+2. 双击运行 **`install.exe`**，按安装向导选择安装目录与快捷方式选项后点击「立即安装」。
+3. 安装器将全程自动完成以下工作：
+   - 从 GitHub 拉取最新源码并编译原生无黑框桌面启动器 **`sona.exe`**；
+   - 若本机尚未安装 Python 3.10+ 或 `uv`，自动引导安装 **`uv`** 并创建独立 Python 3.12 虚拟环境 `.venv` 与依赖；
+   - 基于 `config.example.yaml` 初始化本地 `config.yaml`（重装/升级不覆盖已有配置与偏好）；
+   - 自动从各上游官方源拉取 **Silero VAD**、`speech.cpp`（Vulkan）、**Haas-ja-v1.0-dialogue**、**Cohere Transcribe 2.0**、**llama.cpp**（自动识别 NVIDIA CUDA 12.4 或回退 Vulkan）与 **Hy-MT3-1.8B**（支持直连失败时自动回退 Hugging Face 镜像源）；
+   - 自动在桌面 / 开始菜单生成「声映 Sona」快捷方式，点击「完成并启动」即可使用。
+
+### 方式二：开发者克隆仓库源码安装
 
 ```powershell
-git clone <你的仓库地址> sona
-cd sona
-# 1 秒构建原生图形安装向导 install.exe（仅使用 Windows 内置 .NET，无需额外 SDK）
+git clone https://github.com/a2627801904-cpu/Sona.git
+cd Sona
+# 1 秒构建 install.exe 与 sona.exe（仅使用 Windows 内置 .NET Framework，无需额外 SDK）
 python scripts/build_installer.py
+# 运行图形安装向导（或直接执行 .\install.ps1）
+.\install.exe
 ```
 
-双击运行 **`install.exe`**（或从 Releases 下载，亦可直接双击命令行版 **`install.bat`**），图形向导将分 4 步引导完成：
-1. 欢迎页即时概览运行环境与核心组件状态；
-2. 确认安装目录、查看 6 项引擎与模型体检结果并勾选安装选项；
-3. 实时进度条自动配置 `.venv`、安装依赖、初始化 `config.yaml`（不覆盖已有配置）并尝试补齐模型；
-4. 完成后一键创建桌面快捷方式并直接启动「声映 Sona」（若有大型权重因网络受限待手动放入，向导会列出对应路径并支持随时「重新检测」）。
-
-> 常用参数：
+> 常用脚本参数：
 > - `.\install.ps1 -CheckOnly`：仅体检环境与模型是否就绪，不修改任何文件。
-> - `.\install.ps1 -SkipDownload`：仅配置 Python 环境与 `config.yaml`，模型稍后手动放入。
+> - `.\install.ps1 -SkipDownload`：仅配置 `.venv` 与 `config.yaml`，稍后手动放置模型。
 
-### 2. 模型与引擎放置清单
+### 模型与引擎对应目录（供手动离线放置参考）
 
-若选择手动准备，将文件放到项目内对应相对路径即可（换盘符或换电脑无需修改任何绝对路径）：
+若处于离线环境或网络受限，可将以下开源资产放入项目对应相对路径（支持直接拷贝整个目录到任意盘符）：
 
-| 资产 | 放置路径 | 说明 |
+| 资产 | 放置路径 | 上游官方源 |
 | :--- | :--- | :--- |
-| Silero VAD (~2 MB) | `models/silero_vad.onnx` | 实时语音活动检测与切句 |
-| Hy-MT3 翻译模型 (~1.9 GB) | `models/Hy-MT3-1.8B-Q8_0.gguf` | 本地双语翻译大模型 |
-| speech.cpp 引擎 | `vendor/speech.cpp/v0.15.0/speech.exe` | Vulkan 语音识别引擎（Windows x64） |
-| Haas 日语模型 (~650 MB) | `models/speech.cpp/`（用 `speech.exe pull haas-ja-v1.0-dialogue`） | `jp` 模式专用 |
-| Cohere 2.0 模型 (~1.2 GB) | `models/speech.cpp/`（用 `speech.exe pull cohere-transcribe-2.0:q4_k`） | `en` / `mix` 模式共用 |
-| llama.cpp 引擎 | `vendor/llama.cpp/b13101/llama-server.exe` | CUDA 翻译推理引擎（含对应 CUDA DLL） |
+| Silero VAD (~2 MB) | `models/silero_vad.onnx` | `snakers4/silero-vad` |
+| Hy-MT3 翻译模型 (~1.9 GB) | `models/Hy-MT3-1.8B-Q8_0.gguf` | `tencent/Hy-MT3-1.8B-GGUF` |
+| speech.cpp 引擎 | `vendor/speech.cpp/v0.15.0/speech.exe` | `nyosegawa/speech.cpp` (`v0.15.0`) |
+| Haas 日语模型 (~650 MB) | `models/speech.cpp/`（或 `speech.exe pull haas-ja-v1.0-dialogue`） | `sakasegawa/Haas-ja-v1.0-dialogue-GGUF` |
+| Cohere 2.0 模型 (~1.2 GB) | `models/speech.cpp/`（或 `speech.exe pull cohere-transcribe-2.0:q4_k`） | `sakasegawa/cohere-transcribe-2.0-GGUF` |
+| llama.cpp 引擎 | `vendor/llama.cpp/b13101/llama-server.exe` | `ggml-org/llama.cpp` (`b13101`) |
 
-### 3. 启动使用
+### 启动方式
 
-- **桌面字幕浮窗（推荐）**：双击 `start.bat`
-- **纯后台 + 副屏模式**：双击 `start_headless.bat`
-- **创建桌面快捷方式（可选）**：`.venv\Scripts\python.exe scripts\create_shortcut.py`
+- **日常使用（推荐）**：双击桌面 **「声映 Sona」** 快捷方式或根目录 **`sona.exe`**（纯 GUI 静默拉起，不弹出黑色控制台窗口）
+- **命令行 / 脚本调试**：双击 `start.bat`（无参时同样调用 `sona.exe`）或 `start_headless.bat`（纯后台 + Web 副屏模式）
 
 ---
 
@@ -164,6 +165,17 @@ node tests/web_smoke.mjs
 
 ---
 
-## License
+## 开源协议与第三方模型说明
 
-MIT
+本项目自身代码（Python 后端、PySide6 桌面端、Web PWA 与安装器源码）采用 **MIT License** 开源（详见 [LICENSE](LICENSE)）。本仓库与 GitHub Release **均不包含**任何模型权重或第三方推理引擎二进制，完整致谢与协议细节见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)：
+
+| 组件 | 开源协议 | 说明 |
+| :--- | :---: | :--- |
+| **Haas-ja-v1.0-dialogue** | Apache-2.0 | `dena-ai` / `sakasegawa` GGUF |
+| **Cohere Transcribe 2.0** | Apache-2.0 | `CohereLabs` / `sakasegawa` GGUF |
+| **Hy-MT3-1.8B** | Apache-2.0 | `tencent/Hy-MT3-1.8B-GGUF` |
+| **Silero VAD** | MIT | `snakers4/silero-vad` |
+| **speech.cpp** / **llama.cpp** | MIT | 安装时由用户本机从官方 GitHub Release 拉取 |
+| **PySide6** | LGPL-3.0 | 通过 `.venv` 从 PyPI 动态安装 |
+
+> 社区术语预设声明：`presets/` 内置的各类游戏/直播术语对照表仅收录公开的常见专有名词与听写文本映射，不包含任何游戏美术、音频或专有代码资产，与各游戏官方无关联或背书。

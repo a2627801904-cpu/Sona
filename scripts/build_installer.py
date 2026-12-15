@@ -91,6 +91,7 @@ def main() -> int:
             "/r:System.Xaml.dll",
             "/r:System.Windows.Forms.dll",
             "/r:System.Drawing.dll",
+            "/r:System.IO.Compression.FileSystem.dll",
         ],
         extra_args=[f"/lib:{WPF_LIB}"],
     )
